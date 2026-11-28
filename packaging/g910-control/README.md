@@ -310,6 +310,13 @@ unlock and on window close, and confirmed by the user typing on the
 locked keyboard. Real build against the live `g910-v1.18` URL, `namcap`
 unchanged, extracted-package personal-data audit clean.
 
+**v1.19** (mouse locks): Lock Mouse (Ctrl+Alt+M to unlock) and Lock
+Mouse for 1 Minute. Verified on real hardware: timer unlock, hotkey
+unlock, keyboard and mouse locked together then freed by the hotkey,
+unlock on window close, and the hotkey confirmed by the user on the
+real keyboard. Real build against the live `g910-v1.19` URL, `namcap`
+unchanged, extracted-package personal-data audit clean.
+
 ## Before real AUR submission (not done yet, needs the user's go-ahead)
 
 - Generate `.SRCINFO` (`makepkg --printsrcinfo > .SRCINFO`).
