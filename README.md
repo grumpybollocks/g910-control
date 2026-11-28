@@ -9,7 +9,7 @@
 
 Logitech never shipped Linux support for this keyboard. G HUB is Windows-only, and every community tool that's tried to fill the gap has been old, abandoned, or half-working. `g910-control` talks to the keyboard directly over its real USB/HID protocol — not a workaround, not a guess — and gives you real per-key colour, animated lighting effects, and G-key macros, running natively as your own user.
 
-![G910 Control app](docs/screenshots/g910-control-v2.png)
+![G910 Control app](docs/screenshots/g910-control-v3.png)
 
 ## Why you'd want this
 
@@ -18,7 +18,7 @@ Logitech never shipped Linux support for this keyboard. G HUB is Windows-only, a
 - **A Random Colours (WIP) preset**, one click. Sweeps a colour-wheel gradient across whichever zone you've selected with a random starting hue each time — currently a gradient sweep, not yet fully independent per-key randomness, hence the WIP.
 - **Animated effects** — Breathing, Colour Cycle, and Rainbow Wave — running in the background without freezing the rest of the app, with a Speed slider you can drag live, mid-animation.
 - **G-keys that actually do something.** Record and play back macros across three switchable M1/M2/M3 profiles, with M1/M2/M3/MR rendered as real clickable parts of the keyboard, not just labels bolted on the side.
-- **Clean it without unplugging it.** One click on *Lock for Cleaning* turns every key off, G-keys and media keys included; click again to turn them back on. Closing the app always unlocks the keyboard.
+- **Clean it without unplugging it.** *Lock Keyboard* turns every key off, G-keys and media keys included, until you click again. *Lock Mouse* freezes the mouse until you press Ctrl+Alt+M, and *Lock Mouse for 1 Minute* unlocks by itself. The hotkey works even with the keyboard locked, and closing the app always unlocks everything, so you can't lock yourself out.
 - **Save as many full lighting setups as you want**, and jump back to any of them instantly — including whichever animated effect was running, not just a frozen colour.
 - **Set it up once, forget it's there.** Runs as a lightweight systemd `--user` service — starts itself at login, survives reboots, replugs, and kernel updates without you touching it again.
 - **Works on your G910, not just the one it was built on.** Device paths are discovered at runtime from the actual hardware ID, never hardcoded to one physical unit.

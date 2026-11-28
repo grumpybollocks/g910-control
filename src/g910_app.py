@@ -30,6 +30,7 @@ macro-record toggle, a separate feature for the future macro daemon,
 not a GUI profile selector).
 """
 import fcntl
+import time
 import os
 import sys
 import random
@@ -157,6 +158,14 @@ QLabel#Title {
 }
 QPushButton#ZoneButton {
     text-align: center;
+    padding: 3px 8px;
+}
+QPushButton#LockOn {
+    background-color: #c43a3a;
+    border-color: #e05a5a;
+    color: white;
+    text-align: center;
+    font-weight: 600;
     padding: 3px 8px;
 }
 QPushButton#ZoneButtonCompact {
@@ -1302,6 +1311,9 @@ class ProfilesTab(QWidget):
         # feedback loop: few profiles sit compact with blank space
         # below them (not stretched into), more than that scrolls.
         self.profiles_scroll.setMaximumHeight(160)
+        # Floor too: the lock buttons below would otherwise squeeze the
+        # list down to barely one card.
+        self.profiles_scroll.setMinimumHeight(120)
         self.profiles_scroll.setWidget(self.list_container)
         layout.addWidget(self.profiles_scroll)
 
@@ -1313,8 +1325,8 @@ class ProfilesTab(QWidget):
         layout.addStretch()  # leftover space collects here, below everything, not inside the capped scroll box
         layout.addWidget(_hseparator())
         layout.addSpacing(6)
-        self.cleaning_btn = CleaningButton(self.status_label)
-        layout.addWidget(self.cleaning_btn)
+        self.lock_panel = LockPanel(self.status_label)
+        layout.addWidget(self.lock_panel)
         self.setLayout(layout)
 
         self.refresh_list()
@@ -1481,48 +1493,114 @@ class ProfilesTab(QWidget):
             self.status_label.setText(f"FAILED: {err}")
 
 
-class CleaningButton(QPushButton):
-    """One click locks the keyboard so it can be wiped without typing
-    anything; another click unlocks it. Locking grabs every input
-    device the G910 exposes (typing keys and media keys) so no key
-    press reaches the desktop, and holds an flock the macro daemon
-    checks so G1-G9/M1-M3/MR do nothing either. Both belong to this
-    process: closing or crashing the app always unlocks the keyboard."""
+class LockPanel(QWidget):
+    """Turns the keyboard and/or the mouse off so they can be wiped
+    without unplugging them.
+
+    Keyboard: grabs every input device the G910 exposes (typing keys
+    and media keys) and holds an flock the macro daemon checks, so
+    G1-G9/M1-M3/MR do nothing either. Unlock with a mouse click.
+
+    Mouse: grabs every real mouse (and the extra keyboard interface
+    gaming mice expose for their side buttons). Unlock with the
+    Ctrl+Alt+M hotkey, which is read straight from the keyboards and
+    so still works while the keyboard is locked too -- it unlocks
+    both. "1 min" is the same lock with a timer that ends it by itself.
+
+    Everything belongs to this process: closing or crashing the app
+    always unlocks both devices."""
     G910_USB_ID = (0x046D, 0xC335)
-    UNLOCKED_TEXT = "Lock for Cleaning"
-    LOCKED_TEXT = "LOCKED - Unlock"
+    BUS_VIRTUAL = 0x06
+    TIMED_SECONDS = 60
+    POLL_MS = 50
+    HOTKEY_TEXT = "Ctrl+Alt+M"
+    CTRL = {ecodes.KEY_LEFTCTRL, ecodes.KEY_RIGHTCTRL}
+    ALT = {ecodes.KEY_LEFTALT, ecodes.KEY_RIGHTALT}
 
     def __init__(self, status_label):
-        super().__init__(self.UNLOCKED_TEXT)
+        super().__init__()
         self.status_label = status_label
-        self.devices = []
+        self.kbd_devs = []       # grabbed G910 devices
+        self.mouse_devs = []     # grabbed mouse devices
+        self.listen_devs = []    # other keyboards, open (not grabbed) for the hotkey
         self.lock_file = None
-        self.setObjectName("ZoneButton")
-        self.setToolTip("Turns the keyboard's keys off so you can clean it without unplugging it.\n"
-                        "Click again with the mouse to turn them back on.")
-        self.clicked.connect(self.toggle)
-        # A replug or suspend gives the keyboard fresh input devices
-        # that nothing has grabbed: notice, and stop claiming "locked".
-        self.watch_timer = QTimer(self)
-        self.watch_timer.timeout.connect(self._check_still_locked)
+        self.mouse_deadline = None
+        self.pressed = set()
+        self.hotkey_hit = False
 
-    def toggle(self):
-        if self.devices:
-            self.unlock()
+        layout = QVBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.kbd_btn = QPushButton()
+        self.kbd_btn.setToolTip("Turns the keyboard's keys off so you can clean it.\n"
+                                "Click again with the mouse to turn them back on.")
+        self.kbd_btn.clicked.connect(self.toggle_keyboard)
+        self.mouse_btn = QPushButton()
+        self.mouse_btn.setToolTip(f"Turns the mouse off so you can clean it.\n"
+                                  f"Press {self.HOTKEY_TEXT} on the keyboard to turn it back on.")
+        self.mouse_btn.clicked.connect(lambda: self.lock_mouse(timed=False))
+        self.timed_btn = QPushButton()
+        self.timed_btn.setToolTip(f"Turns the mouse off for {self.TIMED_SECONDS} seconds, then back on by itself.\n"
+                                  f"{self.HOTKEY_TEXT} ends it early.")
+        self.timed_btn.clicked.connect(lambda: self.lock_mouse(timed=True))
+        hint = QLabel(f"Unlock mouse: {self.HOTKEY_TEXT}")
+        hint.setObjectName("Status")
+        for w in (self.kbd_btn, self.mouse_btn, self.timed_btn, hint):
+            layout.addWidget(w)
+        self.setLayout(layout)
+
+        # Runs only while something is locked: reads the hotkey, runs the
+        # timer, and notices a replug (fresh devices nothing has grabbed).
+        self.poll_timer = QTimer(self)
+        self.poll_timer.timeout.connect(self._poll)
+        self._refresh()
+
+    # -- device discovery -------------------------------------------
+    @staticmethod
+    def _is_keyboard(dev):
+        keys = dev.capabilities().get(ecodes.EV_KEY, [])
+        return ecodes.KEY_M in keys and ecodes.KEY_LEFTCTRL in keys
+
+    def _is_real(self, dev):
+        # uinput devices (ydotool, remote-desktop tools) have no phys
+        return dev.info.bustype != self.BUS_VIRTUAL and bool(dev.phys)
+
+    def _open_all(self):
+        devs = []
+        for path in evdev.list_devices():
+            try:
+                devs.append(evdev.InputDevice(path))
+            except OSError:
+                continue
+        return devs
+
+    @staticmethod
+    def _close(devs, ungrab=False):
+        for dev in devs:
+            if ungrab:
+                try:
+                    dev.ungrab()
+                except OSError:
+                    pass
+            try:
+                dev.close()
+            except OSError:
+                pass
+
+    # -- keyboard ---------------------------------------------------
+    def toggle_keyboard(self):
+        if self.kbd_devs:
+            self.unlock_keyboard()
             self.status_label.setText("Keyboard unlocked.")
-        elif self.lock():
+        elif self.lock_keyboard():
             self.status_label.setText("Keyboard locked. Its keys do nothing until you click the button again.")
         else:
             self.status_label.setText("Could not lock the keyboard (not plugged in, or its input devices are not readable).")
 
-    def lock(self):
+    def lock_keyboard(self):
         devices = []
         try:
-            for path in evdev.list_devices():
-                try:
-                    dev = evdev.InputDevice(path)
-                except OSError:
-                    continue
+            for dev in self._open_all():
                 if (dev.info.vendor, dev.info.product) != self.G910_USB_ID:
                     dev.close()
                     continue
@@ -1534,45 +1612,150 @@ class CleaningButton(QPushButton):
             fcntl.flock(self.lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             # Half a lock would be a lie: all of it, or none.
-            self.devices = devices
-            self.unlock()
+            self.kbd_devs = devices
+            self.unlock_keyboard()
             return False
-        self.devices = devices
-        self._show(locked=True)
-        self.watch_timer.start(1000)
+        self.kbd_devs = devices
+        self._refresh()
         return True
 
-    def unlock(self):
-        self.watch_timer.stop()
-        for dev in self.devices:
-            try:
-                dev.ungrab()
-            except OSError:
-                pass
-            try:
-                dev.close()
-            except OSError:
-                pass
-        self.devices = []
+    def unlock_keyboard(self):
+        self._close(self.kbd_devs, ungrab=True)
+        self.kbd_devs = []
         if self.lock_file is not None:
             self.lock_file.close()  # drops the flock
             self.lock_file = None
-        self._show(locked=False)
+        self._refresh()
 
-    def _check_still_locked(self):
+    # -- mouse ------------------------------------------------------
+    def lock_mouse(self, timed):
+        if self.mouse_devs:
+            return
+        devs = self._open_all()
+        held = {d.path for d in self.kbd_devs}
+        mouse_ids = {(d.info.vendor, d.info.product) for d in devs
+                     if self._is_real(d)
+                     and ecodes.REL_X in d.capabilities().get(ecodes.EV_REL, [])
+                     and ecodes.BTN_LEFT in d.capabilities().get(ecodes.EV_KEY, [])}
+        mice, listen, rest = [], [], []
+        for d in devs:
+            if d.path in held:
+                rest.append(d)
+            elif self._is_real(d) and (d.info.vendor, d.info.product) in mouse_ids:
+                mice.append(d)
+            elif self._is_keyboard(d):
+                listen.append(d)
+            else:
+                rest.append(d)
+        self._close(rest)
+        # Without a real keyboard to type the hotkey on, an untimed lock
+        # would be a lock-out: only the timed one is allowed then.
+        real_keyboards = [d for d in listen + self.kbd_devs if self._is_real(d) and self._is_keyboard(d)]
+        if not mice or (not timed and not real_keyboards):
+            self._close(mice + listen)
+            self.status_label.setText("No mouse found to lock." if not mice else
+                                      f"No keyboard found for {self.HOTKEY_TEXT}. Use the 1 minute lock instead.")
+            return
         try:
-            for dev in self.devices:
-                while dev.read_one() is not None:
-                    pass  # throw away whatever was pressed while locked
+            for d in mice:
+                d.grab()
         except OSError:
-            self.unlock()
-            self.status_label.setText("Keyboard was reconnected, so it is unlocked again.")
+            self._close(mice, ungrab=True)
+            self._close(listen)
+            self.status_label.setText("Could not lock the mouse (its input devices are not readable).")
+            return
+        self.mouse_devs, self.listen_devs = mice, listen
+        self.mouse_deadline = time.monotonic() + self.TIMED_SECONDS if timed else None
+        self.pressed.clear()
+        self.hotkey_hit = False
+        self.status_label.setText(f"Mouse locked. Press {self.HOTKEY_TEXT} to unlock it.")
+        self._refresh()
 
-    def _show(self, locked):
-        self.setText(self.LOCKED_TEXT if locked else self.UNLOCKED_TEXT)
-        self.setObjectName("Danger" if locked else "ZoneButton")
-        self.style().unpolish(self)
-        self.style().polish(self)
+    def unlock_mouse(self, why="Mouse unlocked."):
+        self._close(self.mouse_devs, ungrab=True)
+        self._close(self.listen_devs)
+        self.mouse_devs, self.listen_devs, self.mouse_deadline = [], [], None
+        self.pressed.clear()
+        self.status_label.setText(why)
+        self._refresh()
+
+    def unlock_all(self):
+        if self.mouse_devs:
+            self.unlock_mouse()
+        if self.kbd_devs:
+            self.unlock_keyboard()
+
+    # -- while locked -----------------------------------------------
+    def _drain(self, devs, watch_keys):
+        """Reads away everything pending. Returns the devices that died."""
+        dead = []
+        for dev in devs:
+            try:
+                while True:
+                    event = dev.read_one()
+                    if event is None:
+                        break
+                    if watch_keys and event.type == ecodes.EV_KEY:
+                        if event.value:
+                            self.pressed.add(event.code)
+                        else:
+                            self.pressed.discard(event.code)
+                        # Checked per event, not once per poll: a fast
+                        # press+release can land inside a single read.
+                        if (self.pressed & self.CTRL and self.pressed & self.ALT
+                                and ecodes.KEY_M in self.pressed):
+                            self.hotkey_hit = True
+            except OSError:
+                dead.append(dev)
+        return dead
+
+    def _poll(self):
+        watching = bool(self.mouse_devs)
+        if self._drain(self.kbd_devs, watching):
+            self.unlock_keyboard()
+            self.status_label.setText("Keyboard was reconnected, so it is unlocked again.")
+        for dev in self._drain(self.listen_devs, watching):
+            self.listen_devs.remove(dev)
+            self._close([dev])
+        if not self.mouse_devs:
+            return
+        if self._drain(self.mouse_devs, False):
+            self.unlock_mouse("Mouse was reconnected, so it is unlocked again.")
+        elif self.hotkey_hit:
+            self.unlock_all()
+            self.status_label.setText("Unlocked with the hotkey.")
+        elif self.mouse_deadline is not None and time.monotonic() >= self.mouse_deadline:
+            self.unlock_mouse("Mouse unlocked: the minute is up.")
+        elif self.mouse_deadline is None and not any(
+                self._is_real(d) for d in self.listen_devs + self.kbd_devs):
+            self.unlock_mouse("Keyboard was unplugged, so the mouse is unlocked again.")
+        elif self.mouse_deadline is not None:
+            self._refresh()  # countdown
+
+    def _refresh(self):
+        if self.kbd_devs or self.mouse_devs:
+            if not self.poll_timer.isActive():
+                self.poll_timer.start(self.POLL_MS)
+        else:
+            self.poll_timer.stop()
+        mouse_locked = bool(self.mouse_devs)
+        timed = mouse_locked and self.mouse_deadline is not None
+        left = max(0, round(self.mouse_deadline - time.monotonic())) if timed else 0
+        looks = (
+            (self.kbd_btn, bool(self.kbd_devs), "Keyboard LOCKED", "Lock Keyboard"),
+            (self.mouse_btn, mouse_locked and not timed, "Mouse LOCKED", "Lock Mouse"),
+            (self.timed_btn, timed, f"Mouse LOCKED 0:{left:02d}", "Lock Mouse for 1 Minute"),
+        )
+        for btn, locked, locked_text, text in looks:
+            text, name = (locked_text, "LockOn") if locked else (text, "ZoneButton")
+            if btn.text() != text:
+                btn.setText(text)
+            if btn.objectName() != name:
+                btn.setObjectName(name)
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+        self.mouse_btn.setEnabled(not mouse_locked or not timed)
+        self.timed_btn.setEnabled(not mouse_locked or timed)
 
 
 class MainWindow(QMainWindow):
@@ -1615,8 +1798,8 @@ class MainWindow(QMainWindow):
         sidebar = self.findChildren(ColorModeSidebar)
         if sidebar:
             sidebar[0]._stop_effect()
-        for btn in self.findChildren(CleaningButton):
-            btn.unlock()  # never leave the keyboard locked behind a closed window
+        for panel in self.findChildren(LockPanel):
+            panel.unlock_all()  # never leave anything locked behind a closed window
         super().closeEvent(event)
 
 
