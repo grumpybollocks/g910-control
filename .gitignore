@@ -17,3 +17,6 @@ g910_macros.json
 packaging/g910-control/*.pkg.tar.zst
 packaging/g910-control/src/
 packaging/g910-control/pkg/
+
+# makepkg downloads
+packaging/g910-control/*.tar.gz

@@ -317,6 +317,17 @@ unlock on window close, and the hotkey confirmed by the user on the
 real keyboard. Real build against the live `g910-v1.19` URL, `namcap`
 unchanged, extracted-package personal-data audit clean.
 
+**v1.20** (new interface, background effects): effects moved into the
+daemon (`g910_effects.py`, now packaged), nine effects, cleaning light,
+rebuilt window. Verified on real hardware: every effect starts, plays
+and stops with the static colours restored exactly; effects survive
+the window closing and are adopted on reopen; reads and M-key LED
+writes still work while an effect runs; the two typing effects react
+to a key press; cleaning light on and off with and without an effect;
+profile save, load and delete with an effect; daemon about 2% of one
+core while an effect plays, 0% idle. Real build against the live
+`g910-v1.20` URL, extracted-package personal-data audit clean.
+
 ## Before real AUR submission (not done yet, needs the user's go-ahead)
 
 - Generate `.SRCINFO` (`makepkg --printsrcinfo > .SRCINFO`).
