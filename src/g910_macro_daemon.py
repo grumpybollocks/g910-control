@@ -31,6 +31,7 @@ import time
 from pathlib import Path
 
 import g910_backlight as bl
+import g910_effects as fx
 
 MACROS_FILE = bl.DATA_DIR / "g910_macros.json"
 
@@ -274,6 +275,237 @@ def arm_gkeys(fd=None):
     return res.returncode == 0
 
 
+class EffectRunner(threading.Thread):
+    """Plays the lighting effect the app saved (g910_effects.CONFIG_FILE)
+    on the real keyboard, so it keeps running with the app closed and
+    comes back after a login, a suspend or a replug. Also turns the
+    keyboard white while it is locked for cleaning, so the dirt shows.
+
+    Only keys whose colour changed are sent each frame. Typing is read
+    (never grabbed, never stored) only while a reactive effect is on."""
+    CONFIG_POLL = 0.25
+    CLEANING_POLL = 0.5
+    CLEANING_COLOUR = (255, 255, 255)
+
+    def __init__(self, get_fd):
+        super().__init__(daemon=True)
+        self.get_fd = get_fd
+        self.engine = None
+        self.cfg_mtime = -1
+        self.sent = {}                 # (block, led id) -> (r, g, b) last written
+        self.dirty = False             # keyboard lost its colours: resend everything
+        self.stopping = False
+        self.kbd = []
+        self.kbd_retry = 0.0
+        self.key_names = {}
+        self.presses = []              # G-key presses handed over by the main thread
+        self.cleaning = False
+        self.cleaning_saved = None
+        self.next_config_poll = 0.0
+        self.next_cleaning_poll = 0.0
+
+    # -- called from the main thread ---------------------------------
+    def invalidate(self):
+        self.dirty = True
+
+    def note_press(self, name):
+        if self.engine is not None and self.engine.reactive:
+            self.presses.append(name)
+
+    def shutdown(self):
+        self.stopping = True
+        self.join(1.5)
+        if self.cleaning and self.cleaning_saved:
+            self.write(self.cleaning_saved, blocking=True)
+        elif self.engine is not None:
+            self.write(self._base_items(self.engine), blocking=True)
+
+    # -- writing -----------------------------------------------------
+    def write(self, items, blocking=False):
+        """items: [(block, key name, (r, g, b))]. False if nothing could
+        be sent this time (someone else is using the keyboard, or it is
+        unplugged) -- the next frame simply tries again."""
+        fd = self.get_fd()
+        if fd is None:
+            return False
+        if self.dirty:
+            self.dirty = False
+            self.sent.clear()
+        fixes = bl.load_key_fix()
+        changed, by_block = {}, {}
+        for block, name, rgb in items:
+            gains = fixes.get(name) if block == "keys" else None
+            if gains:
+                rgb = tuple(bl._fix_channel(v, g) for v, g in zip(rgb, gains))
+            for kid in fx.led_ids(block, name):
+                if self.sent.get((block, kid)) != rgb:
+                    changed[(block, kid)] = rgb
+                    by_block.setdefault(block, []).append((kid, rgb))
+        if not changed:
+            return True
+        with bl.led_lock(blocking=blocking) as held:
+            if not held:
+                return False
+            try:
+                for block, leds in by_block.items():
+                    for report in fx.encode(block, leds):
+                        os.write(fd, report)
+                os.write(fd, fx.COMMIT)
+            except OSError:
+                self.sent.clear()
+                time.sleep(0.5)
+                return False
+        self.sent.update(changed)
+        return True
+
+    @staticmethod
+    def _base_items(engine, skip=()):
+        return [(b, n, rgb) for b, n, rgb in zip(engine.blocks, engine.names, engine.base_frame())
+                if n not in skip]
+
+    # -- config ------------------------------------------------------
+    def check_config(self):
+        try:
+            mtime = fx.CONFIG_FILE.stat().st_mtime_ns
+        except OSError:
+            mtime = 0
+        if mtime == self.cfg_mtime:
+            return
+        self.cfg_mtime = mtime
+        cfg = fx.load_config()
+        try:
+            new = fx.Engine(cfg) if cfg else None
+        except (KeyError, ValueError, TypeError, IndexError) as e:
+            log(f"effect config unusable ({e!r}), effects off")
+            new = None
+        old, self.engine = self.engine, new
+        if old is not None and not self.cleaning:
+            # Put back the static colours of every key the new effect doesn't cover.
+            self.write(self._base_items(old, skip=new.index if new else ()), blocking=True)
+        self._close_kbd()
+        self.presses.clear()
+        log(f"effect: {new.kind} on {len(new.names)} keys" if new else "effect: off")
+        try:
+            fx.state_file().write_text(f"{new.kind if new else ''}|{mtime}")
+        except OSError:
+            pass
+
+    # -- cleaning light ----------------------------------------------
+    def check_cleaning(self):
+        active = cleaning_active()
+        if active == self.cleaning:
+            return
+        if active:
+            saved = bl.get_all_live_colors()
+            if not saved:
+                return  # can't read the colours, so don't replace what we couldn't put back
+            self.cleaning_saved = [(fx.block_of(n), n, tuple(int(h.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)))
+                                   for n, h in saved.items()]
+            self.cleaning = True
+            self.sent.clear()
+            self.write([(b, n, self.CLEANING_COLOUR) for b, n in fx.every_led()], blocking=True)
+        else:
+            self.cleaning = False
+            self.sent.clear()
+            self.write(self.cleaning_saved, blocking=True)
+            self.cleaning_saved = None
+            self.sent.clear()  # the effect, if any, repaints its keys next frame
+
+    # -- typing, for the reactive effects ----------------------------
+    def _close_kbd(self):
+        for dev in self.kbd:
+            try:
+                dev.close()
+            except OSError:
+                pass
+        self.kbd = []
+        self.kbd_retry = 0.0
+
+    def _open_kbd(self, now):
+        if now < self.kbd_retry:
+            return
+        self.kbd_retry = now + 3.0
+        try:
+            import evdev
+        except ImportError:
+            return
+        if not self.key_names:
+            self.key_names = fx.evdev_key_names()
+        for path in evdev.list_devices():
+            try:
+                dev = evdev.InputDevice(path)
+            except OSError:
+                continue
+            if (dev.info.vendor, dev.info.product) == (0x046D, 0xC335):
+                self.kbd.append(dev)
+            else:
+                dev.close()
+
+    def _read_typing(self, wait):
+        """Waits up to `wait` seconds, feeding key presses to the engine."""
+        end = time.monotonic() + wait
+        while True:
+            left = end - time.monotonic()
+            try:
+                ready, _, _ = select.select([d.fd for d in self.kbd], [], [], max(0.0, left))
+            except (OSError, ValueError):
+                ready = None
+            if ready is None:
+                self._close_kbd()
+                time.sleep(max(0.0, left))
+                return
+            now = time.time()
+            for dev in self.kbd:
+                if dev.fd not in ready:
+                    continue
+                try:
+                    for event in dev.read():
+                        if event.type == 1 and event.value == 1 and event.code in self.key_names:
+                            self.engine.press(self.key_names[event.code], now)
+                except BlockingIOError:
+                    pass
+                except OSError:
+                    self._close_kbd()
+                    return
+            if left <= 0:
+                return
+
+    # -- main loop ---------------------------------------------------
+    def run(self):
+        while not self.stopping:
+            try:
+                self.step()
+            except Exception as e:  # an effect must never take the macro daemon down
+                log(f"effect runner error: {e!r}")
+                time.sleep(1.0)
+
+    def step(self):
+        mono = time.monotonic()
+        if mono >= self.next_config_poll:
+            self.next_config_poll = mono + self.CONFIG_POLL
+            self.check_config()
+        if mono >= self.next_cleaning_poll:
+            self.next_cleaning_poll = mono + self.CLEANING_POLL
+            self.check_cleaning()
+        engine = self.engine
+        if engine is None or self.cleaning or self.get_fd() is None:
+            time.sleep(self.CONFIG_POLL)
+            return
+        now = time.time()
+        while self.presses:
+            engine.press(self.presses.pop(0), now)
+        self.write(list(zip(engine.blocks, engine.names, engine.frame(now))))
+        # Always leave a gap with the LED lock free, so the app is never starved.
+        wait = max(0.012, 1.0 / engine.fps - (time.monotonic() - mono))
+        if engine.reactive:
+            if not self.kbd:
+                self._open_kbd(mono)
+            if self.kbd:
+                self._read_typing(wait)
+                return
+        time.sleep(wait)
+
+
 def _suspend_offset():
     # CLOCK_BOOTTIME keeps counting during suspend, CLOCK_MONOTONIC
     # does not -- a jump in the difference means the machine slept.
@@ -294,6 +526,7 @@ class Daemon:
         self.last_trigger = {}
         self.last_arm = 0.0
         self.suspend_offset = _suspend_offset()
+        self.effects = EffectRunner(lambda: self.fd)
 
     # -- device -----------------------------------------------------
     def open_device(self):
@@ -318,6 +551,7 @@ class Daemon:
         if not ok:
             log(f"WARNING: set_mkey_led({self.active_profile}) failed: {err}")
         log(f"watching {bl.DEVICE}, profile {self.active_profile}")
+        self.effects.invalidate()  # a keyboard that was unplugged forgot its colours
 
     def close_device(self):
         self.stop_capture()
@@ -436,6 +670,7 @@ class Daemon:
             if not ok:
                 log(f"WARNING: set_mkey_led({name}) failed: {err}")
         elif kind == "gkey":
+            self.effects.note_press(name)
             if self.state == "armed":
                 self.start_recording(name)
             elif self.state == "recording":
@@ -451,6 +686,7 @@ class Daemon:
     def run(self):
         write_active_profile(self.active_profile)
         self.open_device()
+        self.effects.start()
         while True:
             fds = [self.fd] + ([self.kbd.fd] if self.kbd is not None else [])
             timeout = 0.1 if self.state == "recording" else 0.5
@@ -475,6 +711,7 @@ class Daemon:
                     r = [self.fd]
                 else:
                     bl.set_mkey_led(self.active_profile)
+                self.effects.invalidate()
                 self.last_arm = now
             elif now - self.last_arm > REARM_INTERVAL and self.state == "idle":
                 arm_gkeys(self.fd)
@@ -513,6 +750,8 @@ def main():
         pass
     finally:
         write_record_state("")
+        if daemon.effects.is_alive():
+            daemon.effects.shutdown()  # leave the keyboard on its static colours
         if daemon.fd is not None and daemon.led_on:
             bl.set_mrkey_led(False)
 

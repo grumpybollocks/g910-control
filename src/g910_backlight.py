@@ -15,6 +15,9 @@ layout data.
 """
 import colorsys
 import ctypes
+import fcntl
+import functools
+import threading
 import json
 import math
 import os
@@ -30,6 +33,55 @@ from pathlib import Path
 # package (not user-writable, by design). Created on first use.
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))) / "g910-control"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+class led_lock:
+    """Only one talker on the keyboard's LED channel at a time. The
+    daemon's effect frames and this module's own reads and writes would
+    otherwise overlap, and the keyboard answers an overlapped read with
+    garbage. An flock, so it works across processes and is dropped by
+    the kernel if its holder dies. Re-entrant per thread.
+
+        with led_lock(blocking=False) as held:
+            if held: ...
+    """
+    _local = threading.local()
+
+    def __init__(self, blocking=True):
+        self.blocking = blocking
+        self.file = None
+
+    def __enter__(self):
+        depth = getattr(self._local, "depth", 0)
+        if depth == 0:
+            path = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "g910_led.lock")
+            try:
+                self.file = open(path, "w")
+                fcntl.flock(self.file, fcntl.LOCK_EX | (0 if self.blocking else fcntl.LOCK_NB))
+            except BlockingIOError:
+                self.file.close()
+                self.file = None
+                return False
+            except OSError:
+                self.file = None  # no lock file possible: carry on unlocked
+        self._local.depth = depth + 1
+        self.entered = True
+        return True
+
+    def __exit__(self, *exc):
+        if getattr(self, "entered", False):
+            self._local.depth -= 1
+            if self.file is not None:
+                self.file.close()
+        return False
+
+
+def _led_locked(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with led_lock():
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 def _find_device():
@@ -73,6 +125,7 @@ def _have_device():
     return DEVICE is not None
 
 
+@_led_locked
 def _kctl(*args):
     """Runs keyledsctl against the G910. If the keyboard was replugged
     its hidraw path changes (seen live: hidraw2 -> hidraw1) and every
@@ -135,6 +188,7 @@ def _keyleds_lib():
     return lib
 
 
+@_led_locked
 def set_mkey_led(profile_name):
     """Lights exactly the M-key LED matching profile_name ('M1'/'M2'/
     'M3'), turning the others off (the mask REPLACES, doesn't add --
@@ -155,6 +209,7 @@ def set_mkey_led(profile_name):
     return bool(ok), err
 
 
+@_led_locked
 def set_mrkey_led(on):
     if not _have_device():
         return False, "No G910 keyboard found -- is it plugged in?"
@@ -385,6 +440,7 @@ class _KeyColor(ctypes.Structure):
                 ("green", ctypes.c_uint8), ("blue", ctypes.c_uint8)]
 
 
+@_led_locked
 def _get_extra_key_colors():
     """{name: '#rrggbb'} for EXTRA_KEYS, read straight from the device.
     Empty dict on any failure -- callers treat these as optional."""

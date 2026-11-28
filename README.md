@@ -9,16 +9,21 @@
 
 Logitech never shipped Linux support for this keyboard. G HUB is Windows-only, and every community tool that's tried to fill the gap has been old, abandoned, or half-working. `g910-control` talks to the keyboard directly over its real USB/HID protocol — not a workaround, not a guess — and gives you real per-key colour, animated lighting effects, and G-key macros, running natively as your own user.
 
-![G910 Control app](docs/screenshots/g910-control-v3.png)
+![G910 Control with the Aurora effect running](docs/screenshots/g910-control-aurora.png)
+
+| Your own colours | Fire | Ripple (reacts to typing) |
+| --- | --- | --- |
+| ![Static colours](docs/screenshots/g910-control-colours.png) | ![Fire effect](docs/screenshots/g910-control-fire.png) | ![Ripple effect](docs/screenshots/g910-control-ripple.png) |
 
 ## Why you'd want this
 
 - **Every key, any colour.** Click a key on the on-screen keyboard to colour it directly, drag-select a whole area at once, or bulk-colour a named zone (Logo, G-Keys, F-row, Numpad, Nav Cluster, Main Board) from the sidebar in one click.
 - **A colour picker that doesn't fight you.** 15 named presets plus a hex field with a live preview swatch, and an optional native Colour Picker button if you'd rather eyeball it than type a hex.
-- **A Random Colours (WIP) preset**, one click. Sweeps a colour-wheel gradient across whichever zone you've selected with a random starting hue each time — currently a gradient sweep, not yet fully independent per-key randomness, hence the WIP.
-- **Animated effects** — Breathing, Colour Cycle, and Rainbow Wave — running in the background without freezing the rest of the app, with a Speed slider you can drag live, mid-animation.
+- **Random Colours**, one click: every key in the selected zone gets its own random colour.
+- **Nine animated effects that keep running with the app closed.** Breathing, Colour Cycle, Rainbow Wave, Aurora, Fire, Rain and Twinkle, plus two that react to your typing: Ripple sends a ring of colour out from every key you press, and Typing Heat makes the keys you use glow and cool down. They run in the background service, so they come back after a login, a suspend or a replug, and Stop puts your own colours back exactly. Each effect's button is a tiny live preview of it.
 - **G-keys that actually do something.** Record and play back macros across three switchable M1/M2/M3 profiles, with M1/M2/M3/MR rendered as real clickable parts of the keyboard, not just labels bolted on the side.
-- **Clean it without unplugging it.** *Lock Keyboard* turns every key off, G-keys and media keys included, until you click again. *Lock Mouse* freezes the mouse until you press Ctrl+Alt+M, and *Lock Mouse for 1 Minute* unlocks by itself. The hotkey works even with the keyboard locked, and closing the app always unlocks everything, so you can't lock yourself out.
+- **Clean it without unplugging it.** *Lock Keyboard* turns every key off, G-keys and media keys included, and lights the whole board white so the dirt shows, until you click again. *Lock Mouse* freezes the mouse until you press Ctrl+Alt+M, and *Lock Mouse for 1 Minute* unlocks by itself. The hotkey works even with the keyboard locked, and closing the app always unlocks everything, so you can't lock yourself out.
+- **Everything on one screen.** The keyboard on top, then Colours, Effects, Profiles and Cleaning as cards, with live status chips for the keyboard, the background service, the running effect and any lock.
 - **Save as many full lighting setups as you want**, and jump back to any of them instantly — including whichever animated effect was running, not just a frozen colour.
 - **Set it up once, forget it's there.** Runs as a lightweight systemd `--user` service — starts itself at login, survives reboots, replugs, and kernel updates without you touching it again.
 - **Works on your G910, not just the one it was built on.** Device paths are discovered at runtime from the actual hardware ID, never hardcoded to one physical unit.
@@ -87,6 +92,14 @@ always quirkier than the docs — when there are any docs at all:
   something else is *writing* new ones at the same time doesn't queue
   up politely — it just corrupts the response. Real protocol-level
   rock-paper-scissors, not a software bug to patch around.
+
+## Privacy
+
+Ripple and Typing Heat need to know which keys you press. While one of
+them is running, the background service reads key presses from the
+keyboard to light them, and nothing else: nothing is stored, logged or
+sent anywhere. With any other effect, or none, it does not read your
+typing at all.
 
 ## Keys showing the wrong colour?
 

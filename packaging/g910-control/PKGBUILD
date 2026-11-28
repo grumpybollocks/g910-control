@@ -36,6 +36,7 @@ package() {
   install -Dm755 src/g910_canvas.py "$pkgdir/usr/lib/$pkgname/g910_canvas.py"
   install -Dm755 src/g910_backlight.py "$pkgdir/usr/lib/$pkgname/g910_backlight.py"
   install -Dm755 src/g910_macro_daemon.py "$pkgdir/usr/lib/$pkgname/g910_macro_daemon.py"
+  install -Dm755 src/g910_effects.py "$pkgdir/usr/lib/$pkgname/g910_effects.py"
 
   install -Dm755 /dev/stdin "$pkgdir/usr/bin/$pkgname" <<EOF
 #!/bin/sh

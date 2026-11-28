@@ -30,6 +30,7 @@ macro-record toggle, a separate feature for the future macro daemon,
 not a GUI profile selector).
 """
 import fcntl
+import subprocess
 import time
 import os
 import sys
@@ -41,10 +42,11 @@ from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QGridLayout, QPushButton, QLabel, QSlider, QTabWidget,
     QDialog, QLineEdit, QMessageBox, QInputDialog, QFrame, QScrollArea,
-    QColorDialog, QSizePolicy,
+    QColorDialog, QSizePolicy, QCheckBox,
 )
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
-from PyQt5.QtGui import QColor, QIcon
+from PyQt5.QtCore import QRectF
+from PyQt5.QtGui import QColor, QIcon, QPainter, QPen
 import evdev
 from evdev import ecodes
 
@@ -53,6 +55,9 @@ from g910_canvas import KeyboardCanvas, ZONE_KEYS, PRESET_COLORS, ALL_CELLS
 
 from g910_macro_daemon import MACROS_FILE, load_macros, save_macro, clear_macro, clean_sequence
 from g910_macro_daemon import cleaning_lock_path
+import g910_effects as fx
+
+WHOLE_KEYBOARD = "Whole Keyboard"
 
 
 def _find_g910_event_device():
@@ -89,158 +94,148 @@ MAIN_KEYBOARD_DEVICE = _find_g910_event_device()
 
 STYLESHEET = """
 QWidget {
-    background-color: #17171a;
-    color: #e4e4e7;
-    font-family: sans-serif;
+    background-color: #0e0f13;
+    color: #e6e8ec;
+    font-family: "Inter", "Noto Sans", sans-serif;
+    font-size: 13px;
 }
-QTabWidget::pane {
-    border: 1px solid #2a2a30;
-    border-radius: 6px;
-    top: -1px;
+QToolTip {
+    background-color: #23262d;
+    color: #e6e8ec;
+    border: 1px solid #3a3f4a;
+    padding: 5px 7px;
 }
-QTabBar::tab {
-    background: #1e1e22;
-    border: 1px solid #2a2a30;
-    padding: 8px 18px;
-    margin-right: 2px;
-    border-top-left-radius: 6px;
-    border-top-right-radius: 6px;
+QWidget#Card, QWidget#Hero {
+    background-color: #16181d;
+    border: 1px solid #23262d;
+    border-radius: 12px;
 }
-QTabBar::tab:selected {
-    background: #26262b;
-    border-bottom-color: #26262b;
-    color: white;
+QWidget#Card QWidget, QWidget#Hero QWidget {
+    background-color: transparent;
 }
-QPushButton {
-    background-color: #26262b;
-    border: 1px solid #34343a;
-    border-radius: 6px;
-    padding: 7px 10px;
-    text-align: left;
+QLabel { background-color: transparent; }
+QLabel#AppTitle {
+    font-size: 19px;
+    font-weight: 700;
 }
-QPushButton:hover {
-    background-color: #302f36;
-    border-color: #46454e;
-}
-QPushButton:checked {
-    background-color: #3a6cc4;
-    border-color: #5a8ce0;
-    color: white;
-}
-QPushButton#Primary {
-    background-color: #3a6cc4;
-    border-color: #5a8ce0;
-    color: white;
-    text-align: center;
-    font-weight: 600;
-    padding: 9px 10px;
-}
-QPushButton#Primary:hover {
-    background-color: #4a7cd4;
-    border-color: #6a9cf0;
-}
-QPushButton#Danger {
-    background-color: #c43a3a;
-    border-color: #e05a5a;
-    color: white;
-    text-align: center;
-    font-weight: 600;
-    padding: 9px 10px;
-}
-QPushButton#Danger:hover {
-    background-color: #d44a4a;
-    border-color: #f06a6a;
+QLabel#AppSubtitle, QLabel#Status, QLabel#Hint {
+    color: #8b909a;
+    font-size: 11px;
 }
 QLabel#Title {
-    font-size: 15px;
-    font-weight: 600;
-    padding: 4px 2px 10px 2px;
+    color: #8b909a;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    padding: 0 0 4px 0;
 }
-QPushButton#ZoneButton {
-    text-align: center;
-    padding: 3px 8px;
+QLabel#Chip, QLabel#ChipOn, QLabel#ChipBad, QLabel#ChipAccent {
+    background-color: #16181d;
+    border: 1px solid #23262d;
+    border-radius: 11px;
+    padding: 3px 10px;
+    font-size: 11px;
+    color: #8b909a;
 }
-QPushButton#LockOn {
-    background-color: #c43a3a;
-    border-color: #e05a5a;
+QLabel#ChipOn { color: #4ade80; border-color: #1f4a30; }
+QLabel#ChipBad { color: #f87171; border-color: #5a2326; }
+QLabel#ChipAccent { color: #c4b5fd; border-color: #40327a; }
+QLabel#StatusBar {
+    color: #aab0bb;
+    font-size: 12px;
+    padding: 2px 4px;
+}
+QWidget#Card QPushButton, QWidget#Hero QPushButton, QDialog QPushButton, QPushButton {
+    background-color: #1e2128;
+    border: 1px solid #2c3038;
+    border-radius: 8px;
+    padding: 6px 10px;
+}
+QWidget#Card QPushButton:hover, QWidget#Hero QPushButton:hover, QPushButton:hover {
+    background-color: #272b33;
+    border-color: #3a3f4a;
+}
+QWidget#Card QPushButton:checked, QWidget#Hero QPushButton:checked, QPushButton:checked {
+    background-color: #7c5cff;
+    border-color: #9d85ff;
     color: white;
-    text-align: center;
+}
+QWidget#Card QPushButton#Primary, QPushButton#Primary {
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7c5cff, stop:1 #22b8ee);
+    border: none;
+    color: white;
     font-weight: 600;
-    padding: 3px 8px;
+    padding: 8px 12px;
 }
-QPushButton#ZoneButtonCompact {
-    text-align: center;
-    padding: 1px 8px;
+QWidget#Card QPushButton#Primary:hover, QPushButton#Primary:hover {
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #8d70ff, stop:1 #45c8f5);
 }
-QWidget#Panel {
-    background-color: #1c1c20;
-    border: 1px solid #2a2a30;
+QWidget#Card QPushButton#Danger, QWidget#Card QPushButton#LockOn, QPushButton#Danger, QPushButton#LockOn {
+    background-color: #e5484d;
+    border-color: #f2777b;
+    color: white;
+    font-weight: 600;
+}
+QWidget#Card QPushButton#Danger:hover, QPushButton#Danger:hover { background-color: #ee5a5f; }
+QWidget#Card QPushButton:disabled, QPushButton:disabled, QWidget#Card QPushButton#Danger:disabled {
+    background-color: #1a1d23;
+    border-color: #23262d;
+    color: #555a64;
+}
+QWidget#Card QPushButton#Quiet, QPushButton#Quiet {
+    background-color: transparent;
+    border-color: transparent;
+    color: #8b909a;
+    padding: 4px 6px;
+}
+QWidget#Card QPushButton#Quiet:hover, QPushButton#Quiet:hover {
+    color: #f87171;
+    background-color: #272b33;
+}
+QWidget#ProfileRow {
+    background-color: #1a1d23;
+    border: 1px solid #23262d;
     border-radius: 8px;
 }
-QWidget#Card {
-    background-color: #232328;
-    border: 1px solid #34343a;
-    border-radius: 6px;
-}
-QFrame#Separator {
-    background-color: #2a2a30;
-    border: none;
-    max-width: 1px;
-    min-width: 1px;
-}
-QFrame#HSeparator {
-    background-color: #2a2a30;
-    border: none;
-    max-height: 1px;
-    min-height: 1px;
-}
-QLabel#Status {
-    color: #9a9aa2;
-    font-size: 11px;
-    padding-top: 4px;
-}
+QFrame#Separator { background-color: #23262d; border: none; max-width: 1px; min-width: 1px; }
+QFrame#HSeparator { background-color: #23262d; border: none; max-height: 1px; min-height: 1px; }
 QSlider::groove:horizontal {
     height: 4px;
-    background: #34343a;
+    background: #2c3038;
+    border-radius: 2px;
+}
+QSlider::sub-page:horizontal {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7c5cff, stop:1 #22b8ee);
     border-radius: 2px;
 }
 QSlider::handle:horizontal {
-    background: #5a8ce0;
+    background: #ffffff;
     width: 14px;
-    margin: -6px 0;
+    margin: -5px 0;
     border-radius: 7px;
 }
 QLineEdit {
-    background-color: #1e1e22;
-    border: 1px solid #34343a;
+    background-color: #0e0f13;
+    border: 1px solid #2c3038;
+    border-radius: 8px;
+    padding: 6px 8px;
+    selection-background-color: #7c5cff;
+}
+QLineEdit:focus { border-color: #7c5cff; }
+QCheckBox { spacing: 7px; background-color: transparent; }
+QCheckBox::indicator {
+    width: 15px; height: 15px;
+    border: 1px solid #3a3f4a;
     border-radius: 4px;
-    padding: 5px;
+    background-color: #0e0f13;
 }
-QScrollArea {
-    border: none;
-    background-color: transparent;
-}
-QScrollBar:vertical {
-    background: #1c1c20;
-    width: 12px;
-    margin: 0;
-    border-radius: 6px;
-}
-QScrollBar::handle:vertical {
-    background: #5a8ce0;
-    border-radius: 5px;
-    min-height: 24px;
-    margin: 1px;
-}
-QScrollBar::handle:vertical:hover {
-    background: #6a9cf0;
-}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-    height: 0px;
-}
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-    background: transparent;
-}
+QCheckBox::indicator:checked { background-color: #7c5cff; border-color: #9d85ff; }
+QScrollArea { border: none; background-color: transparent; }
+QScrollBar:vertical { background: #16181d; width: 8px; margin: 0; border: none; }
+QScrollBar::handle:vertical { background: #3a3f4a; border-radius: 4px; min-height: 24px; }
+QScrollBar::handle:vertical:hover { background: #7c5cff; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: #16181d; }
 """
 
 
@@ -254,88 +249,97 @@ def scale_color(color, brightness_pct):
 
 # --- Animated effects (Breathing / Colour Cycle / Rainbow Wave) -------
 
-class EffectThread(QThread):
-    """Runs one animated lighting effect in a loop until stopped, in
-    its own thread -- same reasoning as RecorderThread/the macro
-    daemon's replay(): real per-tick timing measured live on actual
-    hardware before this was written (a single-group set-leds call
-    ~20ms, a full per-key Main Board sweep ~32ms). Fast enough for
-    these effects' tick intervals, but still enough to stall the GUI
-    every tick if run directly on a QTimer on the main thread.
+class EffectTile(QPushButton):
+    """An effect button that shows what the effect looks like: a tiny
+    keyboard running the real effect code. Animated while hovered or
+    switched on, a still frame otherwise."""
+    COLS, ROWS = 12, 3
 
-    apply_fn(hexcolor) -> (ok, err): how Breathing/Colour Cycle send a
-    single colour to the real target (reuses ColorModeSidebar's own
-    _apply_zone, so this never duplicates that per-target dispatch a
-    second way). Rainbow Wave doesn't use apply_fn at all -- it always
-    has its own per-key gradient, sent directly."""
-    tick_applied = pyqtSignal(dict)   # {key_name: "#rrggbb"} for the canvas preview
-    tick_failed = pyqtSignal(str)
-
-    # Base pacing at speed_pct=100, and a floor per kind so the Speed
-    # slider can never ask this thread to out-run what was actually
-    # measured on real hardware (a full per-key sweep is ~32ms on
-    # Main Board's 62 keys; the floors leave plenty of margin).
-    # One conservative floor per kind, not a precise per-target one:
-    # smaller zones could safely go faster, but erring toward "never
-    # spams the device" is a better default than being precise about it.
-    _BASE_INTERVAL_MS = {"wave": 60, "breathing": 100, "cycle": 100}
-    _BASE_STEP = {"wave": 0.015, "breathing": 0.012, "cycle": 0.004}
-    _MIN_INTERVAL_MS = {"wave": 40, "breathing": 110, "cycle": 110}
-
-    def __init__(self, kind, apply_fn, ordered_keys, real_names, block, brightness_pct, base_rgb, speed_pct=100):
+    def __init__(self, kind, label):
         super().__init__()
         self.kind = kind
-        self.apply_fn = apply_fn
-        self.ordered_keys = ordered_keys
-        self.real_names = real_names
-        self.block = block
-        self.brightness_pct = brightness_pct
-        self.base_rgb = base_rgb
-        self.speed_pct = speed_pct
-        self._stop = False
+        self.label = label
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(58)
+        self.setMinimumWidth(96)
+        self.colour = "8b5cf6"
+        self._hover = False
+        self._engine = None
+        self._still = 1002.0   # a moment when every effect has something to show
 
-    def stop(self):
-        self._stop = True
+    def set_colour(self, hexcolour):
+        if hexcolour != self.colour:
+            self.colour = hexcolour
+            self._engine = None
+            self.update()
 
-    def set_speed(self, pct):
-        # Plain attribute write, read fresh at the top of every loop
-        # iteration below -- no lock needed for a single int/float
-        # under the GIL, same as how stop() already works. Takes
-        # effect on the very next tick, which is what makes this
-        # "live" rather than needing a restart.
-        self.speed_pct = pct
+    def animated(self):
+        return self._hover or self.isChecked()
 
-    def run(self):
-        phase = 0.0
-        while not self._stop:
-            # Recomputed every tick from the current speed_pct, not
-            # cached -- a slider drag mid-effect changes pacing on the
-            # very next iteration.
-            scale = 100.0 / max(1, self.speed_pct)
-            interval_ms = max(self._MIN_INTERVAL_MS[self.kind], int(self._BASE_INTERVAL_MS[self.kind] * scale))
-            step = self._BASE_STEP[self.kind] / scale
+    def enterEvent(self, event):
+        self._hover = True
+        self.update()
 
-            if self.kind == "wave":
-                hexes = bl.rainbow_hexes(len(self.real_names), self.brightness_pct, phase)
-                ok, err = bl._run_set_leds(self.block, [f"{k}={h}" for k, h in zip(self.real_names, hexes)])
-                preview = {name: f"#{h}" for name, h in zip(self.ordered_keys, hexes)}
-            elif self.kind == "breathing":
-                hexcolor = bl.breathing_hex(self.base_rgb, phase, self.brightness_pct)
-                ok, err = self.apply_fn(hexcolor)
-                preview = {name: f"#{hexcolor}" for name in self.ordered_keys}
-            else:  # "cycle"
-                hexcolor = bl.cycle_hex(phase, self.brightness_pct)
-                ok, err = self.apply_fn(hexcolor)
-                preview = {name: f"#{hexcolor}" for name in self.ordered_keys}
+    def leaveEvent(self, event):
+        self._hover = False
+        self.update()
 
-            if not ok:
-                self.tick_failed.emit(err or "unknown error")
-                break
-            self.tick_applied.emit(preview)
-            if self._stop:
-                break
-            self.msleep(interval_ms)
-            phase += step
+    def _frame(self):
+        if self._engine is None:
+            base = ("3b1fd1", "1f6fd1", "1fa5d1")
+            keys = [[f"k{r}_{c}", "keys", c + 0.5, r + 0.5, base[r]]
+                    for r in range(self.ROWS) for c in range(self.COLS)]
+            self._engine = fx.Engine({"kind": self.kind, "keys": keys, "colour": self.colour})
+        now = time.time() if self.animated() else self._still
+        engine = self._engine
+        if engine.reactive:  # pretend someone is typing
+            beat = int(now / 0.55)
+            engine.presses = [(int(fx._noise(beat - n, 7) * len(engine.names)), (beat - n) * 0.55)
+                              for n in range(4)]
+        return engine.frame(now)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        on = self.isChecked()
+        frame = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
+        painter.setPen(QPen(QColor("#9d85ff" if on else "#3a3f4a" if self._hover else "#2c3038"), 2 if on else 1))
+        painter.setBrush(QColor("#221d3a" if on else "#272b33" if self._hover else "#1e2128"))
+        painter.drawRoundedRect(frame, 9, 9)
+
+        pad, gap = 8, 2
+        strip_h = 24
+        cell_w = (self.width() - 2 * pad - gap * (self.COLS - 1)) / self.COLS
+        cell_h = (strip_h - gap * (self.ROWS - 1)) / self.ROWS
+        painter.setPen(Qt.NoPen)
+        for i, (r, g, b) in enumerate(self._frame()):
+            row, col = divmod(i, self.COLS)
+            painter.setBrush(QColor(r, g, b))
+            painter.drawRoundedRect(QRectF(pad + col * (cell_w + gap), 7 + row * (cell_h + gap), cell_w, cell_h), 1.5, 1.5)
+
+        font = painter.font()
+        font.setPointSizeF(8.5)
+        font.setBold(on)
+        painter.setFont(font)
+        painter.setPen(QColor("#ffffff" if on else "#c9cdd4"))
+        painter.drawText(QRectF(0, 7 + strip_h + 2, self.width(), self.height() - strip_h - 11),
+                         Qt.AlignCenter, self.label)
+
+
+def _card(title=None):
+    """A titled panel: returns (widget, its QVBoxLayout)."""
+    card = QWidget()
+    card.setObjectName("Card")
+    card.setAttribute(Qt.WA_StyledBackground, True)
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(14, 12, 14, 14)
+    layout.setSpacing(6)
+    if title:
+        label = QLabel(title.upper())
+        label.setObjectName("Title")
+        layout.addWidget(label)
+    return card, layout
 
 
 # --- Color Mode sidebar (left side of MainView) -----------------------
@@ -345,229 +349,216 @@ class ColorModeSidebar(QWidget):
     whole zone at once. Selecting a zone highlights it on the canvas
     (including inert non-colorable keys, for visual completeness); a
     successful apply previews the (brightness-scaled) color there too."""
-    def __init__(self, canvas):
+    def __init__(self, canvas, status_label):
         super().__init__()
         self.canvas = canvas
+        self.status_label = status_label
         self.current_target = "Logo"
         self.brightness_pct = 100
-        self.effect_thread = None
+        self.effect_cfg = None       # the effect the daemon is running, or None
+        self.effect_engine = None    # same effect, computed here for the preview
+        self.effect_kbd = []         # keyboard, read for the reactive effects' preview
         self.effect_speed_pct = 100
-        # 180 used to clip real content -- confirmed directly (not
-        # guessed): the hex-code row (QLineEdit + Apply button) and the
-        # zone grid's "Nav Cluster"/"Main Board" row each need ~225-245px
-        # on their own, and the scroll area's own vertical scrollbar eats
-        # another 12px off whatever's left. 280 is the measured minimum
-        # content sizeHint (263) plus that scrollbar allowance, so
-        # nothing actually gets cut off regardless of which zone/button
-        # labels happen to be showing.
-        self.setFixedWidth(280)
+        self._effect_mtime = self._config_mtime()   # the effect config this window last saw
 
-        # Real layout bug found via live use: this panel's own content
-        # (zone buttons + brightness + color controls) is naturally
-        # taller than the keyboard canvas -- since MainWindow sizes
-        # itself to fit the tallest column, that made the WHOLE window
-        # grow to fit this sidebar, leaving a big empty gap below the
-        # shorter canvas/G-keys column. Same fix as the Profiles panel
-        # already got: put the content in a QScrollArea instead of
-        # adding it to this widget directly, so the canvas (not
-        # whichever side panel happens to be tallest) drives the
-        # window's height, and anything taller than that just scrolls.
-        outer = QVBoxLayout()
+        outer = QHBoxLayout()
         outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(12)
         self.setLayout(outer)
 
-        content = QWidget()
-        wrapper_layout = QVBoxLayout(content)
-        wrapper_layout.setContentsMargins(10, 10, 10, 10)
-        wrapper_layout.setSpacing(4)
-
-        self.tabs = QTabWidget()
-        wrapper_layout.addWidget(self.tabs)
-
-        color_tab = QWidget()
-        layout = QVBoxLayout(color_tab)
-        layout.setContentsMargins(6, 10, 6, 6)
-        layout.setSpacing(4)
-
-        # 2-column grid, not a vertical list -- real complaint from live
-        # use: 6 full-width stacked buttons ate a lot of vertical space
-        # for what's fundamentally a small set of short-label choices.
+        # ---- Colours ----------------------------------------------
+        colours_card, layout = _card("Colours")
+        colours_card.setFixedWidth(318)
         self.target_buttons = {}
         zone_grid = QGridLayout()
-        zone_grid.setSpacing(4)
+        zone_grid.setSpacing(5)
         for i, name in enumerate(ZONE_KEYS):
             btn = QPushButton(name)
-            btn.setObjectName("ZoneButton")
             btn.setCheckable(True)
+            btn.setToolTip(f"Select the {name} keys. Colours and zone-only effects apply to them.")
             btn.clicked.connect(lambda _, n=name: self.select_target(n))
-            zone_grid.addWidget(btn, i // 2, i % 2)
+            zone_grid.addWidget(btn, i // 3, i % 3)
             self.target_buttons[name] = btn
         layout.addLayout(zone_grid)
         self.target_buttons[self.current_target].setChecked(True)
         self.canvas.select_keys(ZONE_KEYS[self.current_target])
 
-        layout.addSpacing(8)
+        layout.addSpacing(4)
         bright_row = QHBoxLayout()
-        bright_label = QLabel("Brightness")
-        bright_row.addWidget(bright_label)
-        self.bright_value_label = QLabel("100%")
-        bright_row.addStretch()
-        bright_row.addWidget(self.bright_value_label)
-        layout.addLayout(bright_row)
-
+        bright_row.addWidget(QLabel("Brightness"))
         self.brightness_slider = QSlider(Qt.Horizontal)
         self.brightness_slider.setRange(1, 100)
         self.brightness_slider.setValue(100)
         self.brightness_slider.valueChanged.connect(self.on_brightness_changed)
-        layout.addWidget(self.brightness_slider)
+        bright_row.addWidget(self.brightness_slider, 1)
+        self.bright_value_label = QLabel("100%")
+        self.bright_value_label.setFixedWidth(38)
+        self.bright_value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        bright_row.addWidget(self.bright_value_label)
+        layout.addLayout(bright_row)
 
-        # Hex field moved above the presets and given a bolder label --
-        # it was easy to miss entirely sitting below the swatch grid,
-        # confirmed by the user not noticing it was there at all. The
-        # preview swatch used to be its own full-width row above this
-        # one (a "big colour tab" complaint from live use) -- now it's
-        # a small square living directly on the hex row itself, and it
-        # updates live as you type/pick a colour (on_hex_text_changed),
-        # not just after a successful hardware Apply.
-        layout.addSpacing(8)
-        layout.addWidget(QLabel("<b>Hex code</b>"))
+        layout.addSpacing(4)
         hex_row = QHBoxLayout()
         hex_row.setSpacing(6)
-        self.preview_swatch = QLabel()
-        self.preview_swatch.setFixedSize(26, 26)
-        self._set_preview_style(QColor(38, 38, 43))  # matches the app's own default button gray, not a "real" color yet
+        self.preview_swatch = QPushButton()
+        self.preview_swatch.setFixedSize(32, 32)
+        self.preview_swatch.setCursor(Qt.PointingHandCursor)
+        self.preview_swatch.setToolTip("Open the colour picker")
+        self.preview_swatch.clicked.connect(self.on_pick_color)
+        self._set_preview_style(QColor(124, 92, 255))
         hex_row.addWidget(self.preview_swatch)
         self.hex_edit = QLineEdit()
-        self.hex_edit.setPlaceholderText("8000ff")
+        self.hex_edit.setPlaceholderText("hex, e.g. 8000ff")
+        self.hex_edit.setMaxLength(7)
         self.hex_edit.returnPressed.connect(self.on_apply_hex)
         self.hex_edit.textChanged.connect(self.on_hex_text_changed)
-        hex_row.addWidget(self.hex_edit)
+        hex_row.addWidget(self.hex_edit, 1)
         hex_apply_btn = QPushButton("Apply")
         hex_apply_btn.setObjectName("Primary")
+        hex_apply_btn.setToolTip("Colour the selected zone")
         hex_apply_btn.clicked.connect(self.on_apply_hex)
         hex_row.addWidget(hex_apply_btn)
         layout.addLayout(hex_row)
 
         layout.addSpacing(4)
-        picker_btn = QPushButton("Colour Picker")
-        picker_btn.setToolTip("Opens a full colour picker -- fills the hex code above, doesn't apply it by itself")
-        picker_btn.clicked.connect(self.on_pick_color)
-        layout.addWidget(picker_btn)
-
-        layout.addSpacing(8)
-        layout.addWidget(QLabel("Presets"))
         swatch_grid = QGridLayout()
-        swatch_grid.setSpacing(4)
+        swatch_grid.setSpacing(5)
         for i, (name, rgb) in enumerate(PRESET_COLORS.items()):
             btn = QPushButton()
             btn.setToolTip(name)
-            btn.setFixedSize(28, 28)
+            btn.setFixedSize(30, 24)
+            btn.setCursor(Qt.PointingHandCursor)
             hexval = "#%02x%02x%02x" % rgb
-            btn.setStyleSheet(f"background-color: {hexval}; border: 1px solid #34343a; border-radius: 4px;")
+            btn.setStyleSheet(f"QPushButton {{ background-color: {hexval}; border: 1px solid #2c3038; border-radius: 6px; }}"
+                              f"QPushButton:hover {{ border: 2px solid #ffffff; }}")
             btn.clicked.connect(lambda _, c=QColor(*rgb): self._apply_color(c))
-            swatch_grid.addWidget(btn, i // 5, i % 5)
-        swatch_row = QHBoxLayout()
-        swatch_row.addStretch()
-        swatch_row.addLayout(swatch_grid)
-        swatch_row.addStretch()
-        layout.addLayout(swatch_row)
-
-        layout.addSpacing(6)
-        # Renamed with a (WIP) flag per direct feedback: this is a hue
-        # SWEEP with a randomized starting point, not truly independent
-        # per-key randomness -- on Main Board especially, keys in the
-        # same row sit next to each other in the gradient, so it reads
-        # as an ordered rainbow band, not a scattered random look. The
-        # name shouldn't promise more than the algorithm delivers.
-        rainbow_btn = QPushButton("Random Colours (WIP)")
-        rainbow_btn.setToolTip("A gradient sweep with a random starting hue, not fully independent per-key colours yet")
+            swatch_grid.addWidget(btn, i // 8, i % 8)
+        rainbow_btn = QPushButton()
+        rainbow_btn.setFixedSize(30, 24)
+        rainbow_btn.setCursor(Qt.PointingHandCursor)
+        rainbow_btn.setToolTip("Random: gives every key in the selected zone its own random colour")
+        rainbow_btn.setStyleSheet(
+            "QPushButton { border: 1px solid #2c3038; border-radius: 6px; background-color: "
+            "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #ff3b3b, stop:0.25 #ffd23b, stop:0.5 #3bff6f, "
+            "stop:0.75 #3bb8ff, stop:1 #b03bff); } QPushButton:hover { border: 2px solid #ffffff; }")
         rainbow_btn.clicked.connect(self.on_apply_rainbow)
-        layout.addWidget(rainbow_btn)
+        swatch_grid.addWidget(rainbow_btn, len(PRESET_COLORS) // 8, len(PRESET_COLORS) % 8)
+        layout.addLayout(swatch_grid)
+        hint = QLabel("Click a key or drag across keys to colour them one by one. "
+                      "Right-click a key to correct a faulty LED.")
+        hint.setObjectName("Hint")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         layout.addStretch()
+        outer.addWidget(colours_card)
 
-        self.tabs.addTab(color_tab, "Color Mode")
-
-        # Effects (animated) split into its own tab, away from the
-        # Color Mode/Rainbow controls that just work -- real complaint
-        # from live use: Breathing/Colour Cycle/Rainbow Wave stacked
-        # directly under Rainbow made the whole sidebar look like one
-        # undifferentiated pile of buttons, and an effect left running
-        # was easy to lose track of.
-        effects_tab = QWidget()
-        elayout = QVBoxLayout(effects_tab)
-        elayout.setContentsMargins(6, 10, 6, 6)
-        elayout.setSpacing(4)
-        wip_note = QLabel(
-            "Work in progress: animations run on the real keyboard, but "
-            "the on-screen preview for a few keys can lag behind it. "
-            "Switch zones or tabs to stop whatever's running."
-        )
-        wip_note.setObjectName("Status")
-        wip_note.setWordWrap(True)
-        elayout.addWidget(wip_note)
-        elayout.addSpacing(6)
+        # ---- Effects ----------------------------------------------
+        effects_card, elayout = _card("Effects")
+        effects_card.setFixedWidth(352)
+        self.effect_buttons = {}
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        for i, (kind, (label, tip, reactive, uses_colour, _fps)) in enumerate(fx.EFFECTS.items()):
+            btn = EffectTile(kind, label)
+            btn.setToolTip(tip + ("\nUses the colour in the hex field." if uses_colour else "")
+                           + ("\nReacts to your typing." if reactive else ""))
+            btn.clicked.connect(lambda _, k=kind: self._toggle_effect(k))
+            grid.addWidget(btn, i // 3, i % 3)
+            self.effect_buttons[kind] = btn
+        elayout.addLayout(grid)
+        elayout.addSpacing(4)
 
         speed_row = QHBoxLayout()
         speed_row.addWidget(QLabel("Speed"))
-        self.speed_value_label = QLabel("100%")
-        speed_row.addStretch()
-        speed_row.addWidget(self.speed_value_label)
-        elayout.addLayout(speed_row)
         self.speed_slider = QSlider(Qt.Horizontal)
         self.speed_slider.setRange(20, 300)
         self.speed_slider.setValue(100)
-        self.speed_slider.setToolTip("Changes pace live if an effect is already running -- no need to restart it")
+        self.speed_slider.setToolTip("Changes pace live if an effect is already running")
         self.speed_slider.valueChanged.connect(self.on_speed_changed)
-        elayout.addWidget(self.speed_slider)
-        breathing_btn = QPushButton("Breathing")
-        breathing_btn.setToolTip("Pulses the hex code above, in and out, until Stopped")
-        breathing_btn.clicked.connect(lambda: self._start_effect("breathing"))
-        elayout.addWidget(breathing_btn)
-        cycle_btn = QPushButton("Colour Cycle")
-        cycle_btn.setToolTip("The whole zone slowly rotates through every hue")
-        cycle_btn.clicked.connect(lambda: self._start_effect("cycle"))
-        elayout.addWidget(cycle_btn)
-        wave_btn = QPushButton("Rainbow Wave")
-        wave_btn.setToolTip("Like Rainbow, but the gradient scrolls across the keys")
-        wave_btn.clicked.connect(lambda: self._start_effect("wave"))
-        elayout.addWidget(wave_btn)
-        elayout.addSpacing(6)
-        stop_effect_btn = QPushButton("Stop Effects")
-        stop_effect_btn.setObjectName("Danger")
-        stop_effect_btn.clicked.connect(self._stop_effect)
-        elayout.addWidget(stop_effect_btn)
+        speed_row.addWidget(self.speed_slider, 1)
+        self.speed_value_label = QLabel("100%")
+        self.speed_value_label.setFixedWidth(38)
+        self.speed_value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        speed_row.addWidget(self.speed_value_label)
+        elayout.addLayout(speed_row)
+        self._speed_timer = QTimer(self)
+        self._speed_timer.setSingleShot(True)
+        self._speed_timer.setInterval(150)
+        self._speed_timer.timeout.connect(self._restart_effect)
+
+        bottom = QHBoxLayout()
+        self.zone_only_box = QCheckBox("Selected zone only")
+        self.zone_only_box.setToolTip("Off: the effect covers the whole keyboard.\n"
+                                      "On: only the zone picked under Colours.")
+        bottom.addWidget(self.zone_only_box)
+        bottom.addStretch()
+        self.stop_effect_btn = QPushButton("Stop")
+        self.stop_effect_btn.setObjectName("Danger")
+        self.stop_effect_btn.setToolTip("Stops the effect and puts your own colours back")
+        self.stop_effect_btn.clicked.connect(self._stop_effect)
+        self.stop_effect_btn.setEnabled(False)
+        bottom.addWidget(self.stop_effect_btn)
+        elayout.addLayout(bottom)
+        note = QLabel("Effects keep running after you close the app.")
+        note.setObjectName("Hint")
+        elayout.addWidget(note)
         elayout.addStretch()
+        outer.addWidget(effects_card)
 
-        self.tabs.addTab(effects_tab, "Effects (WIP)")
-        self.tabs.currentChanged.connect(lambda _: self._stop_effect())
+        self.effect_timer = QTimer(self)
+        self.effect_timer.timeout.connect(self._effect_preview_tick)
+        self.tile_timer = QTimer(self)   # animates hovered / running effect tiles
+        self.tile_timer.timeout.connect(self._tick_tiles)
+        self.tile_timer.start(90)
+        QTimer.singleShot(0, self._adopt_running_effect)
 
-        self.status_label = QLabel("")
-        self.status_label.setObjectName("Status")
-        self.status_label.setWordWrap(True)
-        wrapper_layout.addWidget(self.status_label)
+    @staticmethod
+    def _config_mtime():
+        try:
+            return fx.CONFIG_FILE.stat().st_mtime_ns
+        except OSError:
+            return 0
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        # Capped explicitly -- a QScrollArea's own sizeHint still
-        # reports its content's full natural height unless bounded, so
-        # just wrapping in one doesn't stop it from stretching the
-        # window on its own. ~340px matches the canvas+G-Keys strip
-        # column's own real height (canvas.minimumHeight() is 286,
-        # +the G-Keys strip+spacing below it), so this panel can never
-        # be the one driving the window taller than the keyboard.
-        scroll.setMaximumHeight(460)
-        scroll.setWidget(content)
-        outer.addWidget(scroll)
+    def _save_effect(self, cfg):
+        self._effect_mtime = fx.save_config(cfg)
+        return self._effect_mtime
+
+    def sync_external_effect(self):
+        """The effect was changed behind this window's back (a second
+        window, or a hand edit): show what is really running."""
+        mtime = self._config_mtime()
+        if mtime == self._effect_mtime:
+            return
+        self._effect_mtime = mtime
+        old, self.effect_cfg = self.effect_cfg, None
+        if old:
+            self._end_preview(old)
+        self._adopt_running_effect()
+        if self.effect_cfg is None and old:
+            self.status_label.setText("Effect stopped.")
+
+    def _tick_tiles(self):
+        if not self.isVisible():
+            return
+        for tile in self.effect_buttons.values():
+            if tile.animated():
+                tile.update()
+
+    def _toggle_effect(self, kind):
+        """Clicking the running effect's tile again switches it off."""
+        if self.effect_cfg is not None and self.effect_cfg["kind"] == kind:
+            self._stop_effect()
+        else:
+            self._start_effect(kind)
 
     def on_brightness_changed(self, value):
         self.brightness_pct = value
         self.canvas.brightness_pct = value  # per-key colours follow the same slider
         self.bright_value_label.setText(f"{value}%")
+        if self.effect_cfg is not None:
+            self._speed_timer.start()  # a running effect picks the new brightness up
 
     def select_target(self, name):
-        self._stop_effect()  # switching zones while a different zone is animating would just be confusing
         self.current_target = name
         for n, btn in self.target_buttons.items():
             btn.setChecked(n == name)
@@ -624,8 +615,10 @@ class ColorModeSidebar(QWidget):
 
     def _set_preview_style(self, color):
         self.preview_swatch.setStyleSheet(
-            f"background-color: {color.name()}; border: 1px solid #34343a; border-radius: 4px;"
-        )
+            f"QPushButton {{ background-color: {color.name()}; border: 1px solid #3a3f4a; border-radius: 8px; }}"
+            f"QPushButton:hover {{ border: 2px solid #ffffff; }}")
+        for tile in getattr(self, "effect_buttons", {}).values():
+            tile.set_colour(color.name()[1:])
 
     def _apply_color(self, color):
         self._stop_effect()  # a static apply should win over a leftover animation, not fight it
@@ -665,98 +658,176 @@ class ColorModeSidebar(QWidget):
     }
 
     def on_apply_rainbow(self):
-        """Sweeps a rainbow gradient across the selected zone's own
-        keys, in the same left-to-right/top-to-bottom order they're
-        declared in g910_canvas.ALL_CELLS.
-
-        phase is randomised on every click (requested explicitly) so
-        repeat clicks give a genuinely different-looking sweep instead
-        of the identical fixed gradient each time -- same rainbow_hexes
-        math, just a different starting hue."""
+        """Gives every key in the selected zone its own random colour:
+        a random hue at full saturation, so nothing comes out muddy."""
         self._stop_effect()
         target = self.current_target
         block = self._TARGET_BLOCK[target]
         wanted = ZONE_KEYS[target]
         ordered_keys = [c.key_name for c in ALL_CELLS if c.key_name in wanted]
-        real_names = [bl._real_key_name(block, k) for k in ordered_keys]
-        phase = random.random()
-
-        ok, err = bl.set_keys_rainbow(block, real_names, brightness_pct=self.brightness_pct, phase=phase)
-
+        colours = [QColor.fromHsvF(random.random(), 1.0, self.brightness_pct / 100.0) for _ in ordered_keys]
+        ok, err = bl._run_set_leds(block, [f"{bl._real_key_name(block, k)}={c.name()[1:]}"
+                                           for k, c in zip(ordered_keys, colours)])
         if ok:
-            # Calling rainbow_hexes() again with the identical
-            # arguments (including phase) -- not re-deriving the
-            # scaling in QColor here -- guarantees the preview can
-            # never drift from what was actually just sent to the
-            # hardware.
-            hexes = bl.rainbow_hexes(len(ordered_keys), brightness_pct=self.brightness_pct, phase=phase)
-            preview = {name: QColor(f"#{h}") for name, h in zip(ordered_keys, hexes)}
-            self.canvas.set_colors_map(preview)
+            self.canvas.set_colors_map(dict(zip(ordered_keys, colours)))
             self.status_label.setText(f"{target} set to random colours ({len(ordered_keys)} keys, {self.brightness_pct}%)")
         else:
             self.status_label.setText(f"FAILED: {err}")
 
     def _stop_effect(self):
-        """Stops whatever EffectThread is currently running, if any --
-        called both by the explicit Stop button and automatically
-        whenever a static apply (preset/hex/Rainbow) or a zone switch
-        happens, so a leftover animation can never keep overwriting
-        something the user just tried to set statically."""
-        if self.effect_thread is not None:
-            self.effect_thread.stop()
-            self.effect_thread.wait(2000)
-            self.effect_thread = None
+        """Turns the running effect off and waits until the daemon has
+        put the static colours back. Called by Stop and before anything
+        that sets colours by hand or reads them from the keyboard, so
+        an animation can never overwrite or corrupt it."""
+        if self.effect_cfg is None:
+            return
+        cfg, self.effect_cfg = self.effect_cfg, None
+        self._wait_daemon(self._save_effect(None))
+        self._end_preview(cfg)
+        self.status_label.setText("Effect stopped.")
 
-    def _start_effect(self, kind):
-        """Starts kind ("breathing"/"cycle"/"wave") on the currently
-        selected zone. Only one effect ever runs at a time -- starting
-        a new one (even the same kind again, e.g. after changing the
-        brightness slider) stops whatever was already running first."""
-        self._stop_effect()
-        target = self.current_target
-        block = self._TARGET_BLOCK[target]
-        wanted = ZONE_KEYS[target]
-        ordered_keys = [c.key_name for c in ALL_CELLS if c.key_name in wanted]
-        real_names = [bl._real_key_name(block, k) for k in ordered_keys]
+    def _end_preview(self, cfg):
+        self.effect_timer.stop()
+        self._speed_timer.stop()
+        self.effect_engine = None
+        for dev in self.effect_kbd:
+            try:
+                dev.close()
+            except OSError:
+                pass
+        self.effect_kbd = []
+        for btn in self.effect_buttons.values():
+            btn.setChecked(False)
+        self.stop_effect_btn.setEnabled(False)
+        if cfg:  # the canvas goes back to the static colours too
+            for name, _block, _x, _y, hexc in cfg["keys"]:
+                self.canvas._colors[name] = QColor(f"#{hexc}")
+            self.canvas.update()
 
-        # Breathing's base colour comes from whatever's in the hex
-        # field right now -- lets you breathe a colour you actually
-        # picked, not a hardcoded default. Invalid/empty hex falls
-        # back to white rather than refusing to start the effect.
+    @staticmethod
+    def _wait_daemon(mtime_ns, timeout=1.5):
+        """True once the daemon reports it has acted on the config
+        written at mtime_ns."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            try:
+                if fx.state_file().read_text().endswith(f"|{mtime_ns}"):
+                    return True
+            except OSError:
+                pass
+            time.sleep(0.02)
+        return False
+
+    def _effect_config(self, kind, target, base):
+        zone = None if target == WHOLE_KEYBOARD else ZONE_KEYS[target]
+        keys = []
+        for c in ALL_CELLS:
+            if not c.block or (zone is not None and c.key_name not in zone):
+                continue
+            q = self.canvas._colors.get(c.key_name)
+            colour = base.get(c.key_name) or (q.name()[1:] if q is not None else "000000")
+            keys.append([c.key_name, c.block, round(c.col + c.width / 2, 3), round(c.row + c.height / 2, 3), colour])
         text = self.hex_edit.text().strip().lstrip("#")
-        if len(text) == 6 and all(c in "0123456789abcdefABCDEF" for c in text):
-            base_rgb = tuple(int(text[i:i+2], 16) for i in (0, 2, 4))
-        else:
-            base_rgb = (255, 255, 255)
+        valid = len(text) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in text)
+        return {"kind": kind, "target": target, "speed_pct": self.effect_speed_pct,
+                "brightness_pct": self.brightness_pct, "colour": text.lower() if valid else "ffffff",
+                "keys": keys}
 
-        thread = EffectThread(
-            kind, lambda hexcolor: self._apply_zone(target, hexcolor),
-            ordered_keys, real_names, block, self.brightness_pct, base_rgb,
-            speed_pct=self.effect_speed_pct,
-        )
-        thread.tick_applied.connect(self._on_effect_tick)
-        thread.tick_failed.connect(self._on_effect_failed)
-        self.effect_thread = thread
-        thread.start()
-        names = {"breathing": "Breathing", "cycle": "Colour Cycle", "wave": "Rainbow Wave"}
-        self.status_label.setText(f"{target}: {names[kind]} running -- click Stop Effect to end it")
+    def _start_effect(self, kind, target=None):
+        """Starts an effect on the whole keyboard, or on the selected
+        zone when "Only the selected zone" is ticked. The daemon plays
+        it; this window only previews it."""
+        if target is None:
+            target = self.current_target if self.zone_only_box.isChecked() else WHOLE_KEYBOARD
+        old = self.effect_cfg
+        if old:  # the canvas shows the static colours again before they are read below
+            self._end_preview(old)
+        cfg = self._effect_config(kind, target, {})
+        self.effect_cfg = cfg
+        if not self._wait_daemon(self._save_effect(cfg)):
+            self.effect_cfg = None
+            self._save_effect(None)
+            self._end_preview(cfg)
+            self.status_label.setText("Effects need the background service, and it is not answering. "
+                                      "Start it with: systemctl --user start g910-control")
+            return
+        self._begin_preview(cfg)
+        label = fx.EFFECTS[kind][0]
+        where = "whole keyboard" if target == WHOLE_KEYBOARD else target
+        self.status_label.setText(f"{label} running on the {where}. It keeps going when you close the app.")
+
+    def _begin_preview(self, cfg):
+        self.effect_engine = fx.Engine(cfg)
+        for k, btn in self.effect_buttons.items():
+            btn.setChecked(k == cfg["kind"])
+        self.stop_effect_btn.setEnabled(True)
+        if self.effect_engine.reactive:
+            self._effect_key_names = fx.evdev_key_names()
+            for path in evdev.list_devices():
+                try:
+                    dev = evdev.InputDevice(path)
+                except OSError:
+                    continue
+                if (dev.info.vendor, dev.info.product) == (0x046D, 0xC335):
+                    self.effect_kbd.append(dev)
+                else:
+                    dev.close()
+        self.effect_timer.start(max(40, int(1000 / self.effect_engine.fps)))
+
+    def _adopt_running_effect(self):
+        """An effect started earlier is still playing on the keyboard:
+        show it, and show the right static colours underneath it (the
+        keyboard itself can only report the animation's current frame)."""
+        cfg = fx.load_config()
+        if not cfg:
+            return
+        self.effect_cfg = cfg
+        self.effect_speed_pct = cfg.get("speed_pct", 100)
+        self.speed_slider.blockSignals(True)
+        self.speed_slider.setValue(self.effect_speed_pct)
+        self.speed_slider.blockSignals(False)
+        self.speed_value_label.setText(f"{self.effect_speed_pct}%")
+        self.zone_only_box.setChecked(cfg.get("target") in ZONE_KEYS)
+        self._begin_preview(cfg)
+        self.status_label.setText(f"{fx.EFFECTS[cfg['kind']][0]} is running.")
+
+    def _restart_effect(self):
+        """Same effect at the current speed. No flash: the daemon only
+        restores keys an effect stops covering."""
+        if self.effect_cfg is None:
+            return
+        cfg = dict(self.effect_cfg, speed_pct=self.effect_speed_pct, brightness_pct=self.brightness_pct)
+        self.effect_cfg = cfg
+        self._save_effect(cfg)
+        presses = self.effect_engine.presses if self.effect_engine else []
+        self.effect_engine = fx.Engine(cfg)
+        self.effect_engine.presses = presses
 
     def on_speed_changed(self, value):
         self.effect_speed_pct = value
         self.speed_value_label.setText(f"{value}%")
-        if self.effect_thread is not None:
-            # Live: no restart needed, EffectThread reads this fresh
-            # every tick.
-            self.effect_thread.set_speed(value)
+        if self.effect_cfg is not None:
+            self._speed_timer.start()  # once the slider settles
 
-    def _on_effect_tick(self, preview):
-        for name, hexstr in preview.items():
-            self.canvas._colors[name] = QColor(hexstr)
+    def _effect_preview_tick(self):
+        engine = self.effect_engine
+        if engine is None or not self.isVisible():
+            return
+        now = time.time()
+        for dev in list(self.effect_kbd):
+            try:
+                while True:
+                    event = dev.read_one()
+                    if event is None:
+                        break
+                    if event.type == ecodes.EV_KEY and event.value == 1 and event.code in self._effect_key_names:
+                        engine.press(self._effect_key_names[event.code], now)
+            except OSError:
+                self.effect_kbd.remove(dev)
+        colours = self.canvas._colors
+        for name, (r, g, b) in zip(engine.names, engine.frame(now)):
+            colours[name] = QColor(r, g, b)
         self.canvas.update()
-
-    def _on_effect_failed(self, err):
-        self.status_label.setText(f"Effect stopped: {err}")
-        self.effect_thread = None
 
 
 def _vseparator():
@@ -774,57 +845,69 @@ def _hseparator():
 
 
 class MainView(QWidget):
-    """Everything: Color Mode sidebar (left), keyboard canvas + G-Key
-    Macros strip (middle), Profiles panel (right). Started as a
-    "Backlight tab" before G-Keys and Profiles were merged in from
-    their own tabs -- name kept in sync with what it actually is now,
-    not what it used to be."""
+    """The whole window: a header with live status chips, the keyboard
+    with the G-key macro strip under it, then a row of cards (Colours,
+    Effects, Profiles, Cleaning) and one status line for everything."""
     def __init__(self):
         super().__init__()
-        outer = QHBoxLayout()
-        outer.setContentsMargins(14, 14, 14, 14)
-        outer.setSpacing(14)
+        outer = QVBoxLayout()
+        outer.setContentsMargins(16, 12, 16, 10)
+        outer.setSpacing(12)
         self.setLayout(outer)
 
+        self.status_label = QLabel("Ready.")
+        self.status_label.setObjectName("StatusBar")
+
+        # ---- header ------------------------------------------------
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        title = QLabel("G910 Control")
+        title.setObjectName("AppTitle")
+        header.addWidget(title)
+        subtitle = QLabel("Orion Spectrum lighting, macros and cleaning locks")
+        subtitle.setObjectName("AppSubtitle")
+        header.addWidget(subtitle, 0, Qt.AlignBottom)
+        header.addStretch()
+        self.chip_keyboard = QLabel()
+        self.chip_service = QLabel()
+        self.chip_effect = QLabel()
+        self.chip_lock = QLabel()
+        for chip in (self.chip_keyboard, self.chip_service, self.chip_effect, self.chip_lock):
+            header.addWidget(chip)
+        outer.addLayout(header)
+
+        # ---- keyboard + macros --------------------------------------
+        hero = QWidget()
+        hero.setObjectName("Hero")
+        hero.setAttribute(Qt.WA_StyledBackground, True)
+        hero_layout = QVBoxLayout(hero)
+        hero_layout.setContentsMargins(12, 10, 12, 8)
+        hero_layout.setSpacing(4)
         self.canvas = KeyboardCanvas()
-        sidebar = ColorModeSidebar(self.canvas)
-        sidebar.setObjectName("Panel")
+        self.canvas.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        hero_layout.addWidget(self.canvas, 0, Qt.AlignHCenter)
         self.gkeys_panel = GKeysTab(self.canvas)
-        self.gkeys_panel.setObjectName("Panel")
+        hero_layout.addWidget(self.gkeys_panel, 0, Qt.AlignHCenter)
+        outer.addWidget(hero)
 
-        # Canvas + G-Keys strip stacked in one column (the strip sits
-        # in what used to be empty space below the keyboard). Centered
-        # under the "keyboard proper" (M-keys/Logo/G-keys/main board),
-        # NOT the whole canvas widget -- the canvas is wider than that
-        # because Nav Cluster/Numpad extend further right, so plain
-        # AlignHCenter across the full widget looked off-center
-        # relative to the keyboard block itself.
-        canvas_column = QVBoxLayout()
-        canvas_column.setSpacing(10)
-        canvas_column.addWidget(self.canvas)
-
-        board_left, board_right = self.canvas.main_board_pixel_span()
-        board_center = (board_left + board_right) / 2
-        gkeys_width = self.gkeys_panel.sizeHint().width()
-        left_margin = max(0, round(board_center - gkeys_width / 2))
-        gkeys_row = QHBoxLayout()
-        gkeys_row.addSpacing(left_margin)
-        gkeys_row.addWidget(self.gkeys_panel)
-        gkeys_row.addStretch()
-        canvas_column.addLayout(gkeys_row)
-        canvas_column.addStretch()
-
-        self.profiles_panel = ProfilesTab(self.canvas, sidebar)
-        self.profiles_panel.setObjectName("Panel")
-        self.profiles_panel.setFixedWidth(220)
-
-        outer.addWidget(sidebar)
-        outer.addWidget(_vseparator())
-        outer.addLayout(canvas_column)
-        outer.addWidget(_vseparator())
-        outer.addWidget(self.profiles_panel)
+        # ---- cards --------------------------------------------------
+        cards = QHBoxLayout()
+        cards.setSpacing(12)
+        self.sidebar = ColorModeSidebar(self.canvas, self.status_label)
+        cards.addWidget(self.sidebar)
+        self.profiles_panel = ProfilesTab(self.canvas, self.sidebar, self.status_label)
+        cards.addWidget(self.profiles_panel, 1)
+        clean_card, clean_layout = _card("Cleaning")
+        clean_card.setFixedWidth(232)
+        self.lock_panel = LockPanel(self.status_label)
+        clean_layout.addWidget(self.lock_panel)
+        clean_layout.addStretch()
+        cards.addWidget(clean_card)
+        outer.addLayout(cards)
+        outer.addWidget(self.status_label)
 
         self._mr_active = False
+        sidebar = self.sidebar
         self.canvas.zone_clicked.connect(sidebar.sync_target)
         self.canvas.mkey_clicked.connect(self.on_mkey_clicked)
         self.canvas.color_applied.connect(sidebar._stop_effect)
@@ -832,8 +915,53 @@ class MainView(QWidget):
         self.canvas.key_fix_requested.connect(self.on_key_fix)
         self.canvas.brightness_pct = sidebar.brightness_pct
 
+        self._service_ok = None
+        self._service_checked = 0.0
+        self.chip_timer = QTimer(self)
+        self.chip_timer.timeout.connect(self.refresh_chips)
+        self.chip_timer.start(1000)
+        self.refresh_chips()
+
+    @staticmethod
+    def _set_chip(chip, text, kind):
+        name = {"on": "ChipOn", "bad": "ChipBad", "accent": "ChipAccent"}.get(kind, "Chip")
+        if chip.text() != text:
+            chip.setText(text)
+        if chip.objectName() != name:
+            chip.setObjectName(name)
+            chip.style().unpolish(chip)
+            chip.style().polish(chip)
+
+    def refresh_chips(self):
+        """Live state at a glance: is the keyboard there, is the
+        background service up, what is running, what is locked."""
+        keyboard = bool(bl.DEVICE) and os.path.exists(bl.DEVICE)
+        self._set_chip(self.chip_keyboard, "Keyboard connected" if keyboard else "Keyboard not found",
+                       "on" if keyboard else "bad")
+        now = time.monotonic()
+        if now - self._service_checked > 5.0:
+            self._service_checked = now
+            try:
+                self._service_ok = subprocess.run(["pgrep", "-f", "g910_macro_daemon.py"],
+                                                  capture_output=True, timeout=2).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                self._service_ok = None
+        if self._service_ok is not None:
+            self._set_chip(self.chip_service, "Service running" if self._service_ok else "Service stopped",
+                           "on" if self._service_ok else "bad")
+            self.chip_service.setToolTip("" if self._service_ok else
+                                         "Macros and effects need it: systemctl --user start g910-control")
+        self.chip_service.setVisible(self._service_ok is not None)
+        self.sidebar.sync_external_effect()
+        cfg = self.sidebar.effect_cfg
+        self._set_chip(self.chip_effect, f"Effect: {fx.EFFECTS[cfg['kind']][0]}" if cfg else "No effect",
+                       "accent" if cfg else "")
+        locks = [n for n, held in (("Keyboard", self.lock_panel.kbd_devs), ("Mouse", self.lock_panel.mouse_devs)) if held]
+        self._set_chip(self.chip_lock, " + ".join(locks) + " locked" if locks else "", "bad")
+        self.chip_lock.setVisible(bool(locks))
+
     def on_key_fix(self, key_name, label):
-        self.findChildren(ColorModeSidebar)[0]._stop_effect()
+        self.sidebar._stop_effect()
         KeyFixDialog(key_name, label, self).exec_()
 
     def on_mkey_clicked(self, name):
@@ -1114,10 +1242,9 @@ class GKeysTab(QWidget):
         outer = QVBoxLayout()
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(6)
-        outer.addWidget(_hseparator())
 
         layout = QHBoxLayout()
-        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setContentsMargins(12, 4, 12, 4)
         layout.setSpacing(8)
 
         self.status_label = QLabel(self.IDLE_TEXT)
@@ -1255,79 +1382,41 @@ class ProfilesTab(QWidget):
     confirmed after replay). Takes MainView's canvas so a
     successful Load can refresh the preview to match -- otherwise the
     canvas would keep showing whatever was there before the load."""
-    def __init__(self, canvas, sidebar):
+    def __init__(self, canvas, sidebar, status_label):
         super().__init__()
         self.canvas = canvas
-        # Needed to stop any running EffectThread before a save/load --
-        # confirmed via a real concurrent test that keyledsctl get-leds
-        # genuinely fails ("invalid response from device") when it
-        # races against a concurrent set-leds write from an effect
-        # still running. Not an application bug to work around with
-        # retries -- a real HID++ protocol-level conflict from two
-        # processes hitting the same device at once.
+        # Needed to stop a running effect before a save/load: reading
+        # the static colours off the keyboard only works while nothing
+        # is animating them.
         self.sidebar = sidebar
-        layout = QVBoxLayout()
-        layout.setContentsMargins(14, 14, 14, 14)
+        self.status_label = status_label
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card, layout = _card("Profiles")
+        outer.addWidget(card)
+        self.setMinimumWidth(230)
 
-        title = QLabel("Profiles")
-        title.setObjectName("Title")
-        layout.addWidget(title)
-
-        layout.addSpacing(6)
-        save_btn = QPushButton("Save Current as Profile...")
+        save_btn = QPushButton("Save Current Lighting...")
         save_btn.setObjectName("Primary")
+        save_btn.setToolTip("Saves every key's colour, and the running effect, under a name")
         save_btn.clicked.connect(self.on_save)
         layout.addWidget(save_btn)
 
-        layout.addSpacing(8)
-        layout.addWidget(QLabel("<b>Saved profiles</b>"))
-
-        # Real bug found via live use: with no scroll area, saving
-        # enough profiles to exceed the window's height just laid the
-        # extra rows out past the bottom edge -- invisible, unreachable,
-        # no scrollbar, nothing telling you they were even still there
-        # (they were: this is purely a rendering bug, the data was
-        # always intact in g910_profiles.json). Wrapping the list in a
-        # QScrollArea instead of adding it to the panel directly means
-        # any number of saved profiles stay reachable by scrolling.
         self.list_layout = QVBoxLayout()
         self.list_layout.setSpacing(4)
+        self.list_layout.setContentsMargins(0, 0, 4, 0)
         self.list_container = QWidget()
         self.list_container.setLayout(self.list_layout)
         self.profiles_scroll = QScrollArea()
         self.profiles_scroll.setWidgetResizable(True)
         self.profiles_scroll.setFrameShape(QFrame.NoFrame)
         self.profiles_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        # A SIMPLE static cap, deliberately -- a previous attempt tried
-        # to compute this height dynamically from list_container's own
-        # sizeHint() every refresh (to shrink for a short list, cap for
-        # a long one), but that self-referential adjustSize()/sizeHint()
-        # call, re-run on top of whatever the PREVIOUS refresh had
-        # already set, compounded into worse and worse states as more
-        # profiles were added -- confirmed via a real screenshot after
-        # a second save: overlapping, garbled, near-unreadable cards.
-        # 160px (roughly 3-4 of the compact ~42px cards used below) plus
-        # addStretch() below is simple, deterministic Qt with no
-        # feedback loop: few profiles sit compact with blank space
-        # below them (not stretched into), more than that scrolls.
-        self.profiles_scroll.setMaximumHeight(160)
-        # Floor too: the lock buttons below would otherwise squeeze the
-        # list down to barely one card.
-        self.profiles_scroll.setMinimumHeight(120)
+        # Sized by the row of cards it sits in, never by its own
+        # content: any number of profiles scrolls inside it.
+        self.profiles_scroll.setMinimumHeight(110)
+        self.profiles_scroll.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)
         self.profiles_scroll.setWidget(self.list_container)
-        layout.addWidget(self.profiles_scroll)
-
-        self.status_label = QLabel("")
-        self.status_label.setObjectName("Status")
-        self.status_label.setWordWrap(True)
-        layout.addWidget(self.status_label)
-
-        layout.addStretch()  # leftover space collects here, below everything, not inside the capped scroll box
-        layout.addWidget(_hseparator())
-        layout.addSpacing(6)
-        self.lock_panel = LockPanel(self.status_label)
-        layout.addWidget(self.lock_panel)
-        self.setLayout(layout)
+        layout.addWidget(self.profiles_scroll, 1)
 
         self.refresh_list()
 
@@ -1339,84 +1428,43 @@ class ProfilesTab(QWidget):
 
         names = bl.list_profiles()
         if not names:
-            self.list_layout.addWidget(QLabel("No profiles saved yet."))
+            empty = QLabel("No profiles yet. Set the keyboard up the way you like, then save it here.")
+            empty.setObjectName("Hint")
+            empty.setWordWrap(True)
+            self.list_layout.addWidget(empty)
             self.list_layout.addStretch()
             return
+        effects = {n: (e.get("effect") if isinstance(e, dict) else None) for n, e in bl.load_profiles().items()}
         for name in names:
-            # Stacked (name above Load/Delete), not side-by-side -- a
-            # single row ran out of horizontal space for long names
-            # once the scroll area's own scrollbar (added for the
-            # overflow fix above) ate into this already-narrow 220px
-            # panel, and a fixed width can never truly be "wide enough"
-            # for an arbitrary user-typed name anyway. Stacking is
-            # robust to any name length instead of guessing a width.
-            # Deliberately plain/default sizing here (normal font,
-            # normal ZoneButton padding, no custom shrinking tricks) --
-            # two separate attempts at a smaller custom card (a forced
-            # setFixedHeight that clipped the button text, then a
-            # smaller font + padding combo that still produced garbled
-            # overlapping cards once a second profile existed) both
-            # made things worse -- but the root cause of THAT was the
-            # missing Fixed size policy below, not the smaller padding
-            # itself. Now that every card is pinned to Fixed, this same
-            # compact padding (verified via fontMetrics().height()==24
-            # against this stylesheet's font, so "padding: 1px 8px"
-            # -> a real sizeHint of 28px, never clipping the text the
-            # way the earlier guessed setFixedHeight(16) did) is safe
-            # to reapply -- re-tested with 0/1/2/3 profiles below
-            # before shipping, not just assumed safe from the theory.
-            entry = QVBoxLayout()
-            entry.setContentsMargins(6, 0, 6, 0)
-            entry.setSpacing(0)
+            row = QWidget()
+            row.setObjectName("ProfileRow")
+            row.setAttribute(Qt.WA_StyledBackground, True)
+            row.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+            entry = QHBoxLayout(row)
+            entry.setContentsMargins(10, 4, 4, 4)
+            entry.setSpacing(4)
             name_label = QLabel(name)
-            name_label.setWordWrap(True)
-            name_label.setAlignment(Qt.AlignCenter)
-            name_label.setStyleSheet("font-size: 10px;")
-            entry.addWidget(name_label)
-            btn_row = QHBoxLayout()
-            btn_row.setSpacing(3)
+            name_label.setMinimumWidth(40)
+            name_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            effect = effects.get(name)
+            kind = effect.get("kind") if isinstance(effect, dict) else None
+            name_label.setToolTip(name + (f"\nIncludes the {fx.EFFECTS[kind][0]} effect" if kind in fx.EFFECTS else ""))
+            entry.addWidget(name_label, 1)
+            if kind in fx.EFFECTS:
+                tag = QLabel("FX")
+                tag.setObjectName("ChipAccent")
+                tag.setToolTip(f"Includes the {fx.EFFECTS[kind][0]} effect")
+                entry.addWidget(tag)
             load_btn = QPushButton("Load")
-            load_btn.setObjectName("ZoneButtonCompact")
             load_btn.clicked.connect(lambda _, n=name: self.on_load(n))
-            delete_btn = QPushButton("Delete")
-            delete_btn.setObjectName("ZoneButtonCompact")
+            entry.addWidget(load_btn)
+            delete_btn = QPushButton("\u2715")
+            delete_btn.setObjectName("Quiet")
+            delete_btn.setToolTip(f'Delete "{name}"')
             delete_btn.clicked.connect(lambda _, n=name: self.on_delete(n))
-            btn_row.addWidget(load_btn)
-            btn_row.addWidget(delete_btn)
-            entry.addLayout(btn_row)
-            # Distinct "Card" background (not "Panel", the same shade as
-            # this whole panel's own background) -- real contrast bug
-            # found via live use: cards were invisible as distinct
-            # elements since they shared the exact same fill as their
-            # own parent, giving zero visual separation between them.
-            container = QWidget()
-            container.setObjectName("Card")
-            container.setLayout(entry)
-            # Fixed vertical size policy -- the real root cause behind
-            # BOTH previous bugs (cards inflating to ~90px with few
-            # profiles, then cards compressing to ~36px/garbled with
-            # more than fit in the scroll cap): a default Preferred
-            # policy lets Qt grow OR shrink a widget away from its own
-            # sizeHint whenever the layout has slack either direction.
-            # Fixed means only the scroll AREA's viewport size changes;
-            # each card always renders at exactly its own sizeHint, and
-            # a real vertical scrollbar (default policy, never disabled
-            # above) takes over once more cards exist than the capped
-            # height can show -- confirmed via a 0/1/2/5/1-profile
-            # stress test before shipping this, not just a 1-profile
-            # check like the last two attempts.
-            container.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-            self.list_layout.addWidget(container)
+            entry.addWidget(delete_btn)
+            self.list_layout.addWidget(row)
 
-        # Real bug found via live use: with no trailing stretch, Qt's
-        # box layout let the LAST card grow to fill whatever height the
-        # scroll viewport happened to have (Preferred size policy
-        # allows growth when nothing else claims the leftover space) --
-        # a single profile ended up a ~90px-tall box with Load/Delete
-        # squeezed into the very bottom edge, despite the card's own
-        # sizeHint being ~60px. addStretch() gives that leftover space
-        # somewhere else to go, so every card always renders at its own
-        # natural size regardless of how much room the viewport has.
         self.list_layout.addStretch()
 
     def on_save(self):
@@ -1436,18 +1484,13 @@ class ProfilesTab(QWidget):
         # the live thread's own attributes, not re-derived from
         # whatever the hex field/slider happen to show right now.
         effect = None
-        thread = self.sidebar.effect_thread
-        if thread is not None:
-            effect = {"kind": thread.kind, "target": self.sidebar.current_target, "speed_pct": thread.speed_pct}
-            if thread.kind == "breathing":
-                effect["base_rgb"] = list(thread.base_rgb)
-        # A running effect keeps writing to the device -- confirmed
-        # live that a concurrent get-leds read genuinely fails
-        # ("invalid response from device") against that, not just a
-        # theoretical risk. Stop it AFTER capturing the above, so the
-        # snapshot itself is real.
+        running = self.sidebar.effect_cfg
+        if running is not None:
+            effect = {k: running[k] for k in ("kind", "target", "speed_pct", "colour")}
         self.sidebar._stop_effect()
         success, err = bl.save_profile(name, effect=effect)
+        if effect:  # saving had to pause it to read the static colours; carry on
+            self.sidebar._start_effect(effect["kind"], effect["target"])
         if success:
             self.status_label.setText(f'Saved current lighting as "{name}".')
             self.refresh_list()
@@ -1461,23 +1504,19 @@ class ProfilesTab(QWidget):
             self.status_label.setText(f"FAILED: {err}")
             return
         self.canvas.sync_from_device()
-        if effect:
-            # Resume whatever was actually animating when this was
-            # saved, not just show the one frozen frame the static
-            # snapshot above already applied. select_target sets
-            # current_target (which _start_effect reads); for
-            # breathing, the real saved base colour goes into the hex
-            # field first since that's what _start_effect reads its
-            # base_rgb from -- same field, just populated from the
-            # profile instead of whatever a user happened to type.
-            self.sidebar.select_target(effect["target"])
-            if effect["kind"] == "breathing" and "base_rgb" in effect:
-                r, g, b = effect["base_rgb"]
-                self.sidebar.hex_edit.setText("%02x%02x%02x" % (r, g, b))
-            self.sidebar.speed_slider.setValue(effect.get("speed_pct", 100))
-            self.sidebar._start_effect(effect["kind"])
-            names = {"breathing": "Breathing", "cycle": "Colour Cycle", "wave": "Rainbow Wave"}
-            self.status_label.setText(f'Loaded "{name}" -- resuming {names[effect["kind"]]}.')
+        if effect and effect.get("kind") in fx.EFFECTS:
+            sb = self.sidebar
+            target = effect.get("target", WHOLE_KEYBOARD)
+            if "base_rgb" in effect:  # profiles saved before v1.20
+                effect["colour"] = "%02x%02x%02x" % tuple(effect["base_rgb"])
+            if effect.get("colour"):
+                sb.hex_edit.setText(effect["colour"])
+            sb.speed_slider.setValue(effect.get("speed_pct", 100))
+            sb.zone_only_box.setChecked(target in ZONE_KEYS)
+            if target in ZONE_KEYS:
+                sb.select_target(target)
+            sb._start_effect(effect["kind"], target if target in ZONE_KEYS else WHOLE_KEYBOARD)
+            self.status_label.setText(f'Loaded "{name}" -- resuming {fx.EFFECTS[effect["kind"]][0]}.')
         else:
             self.status_label.setText(f'Loaded "{name}".')
 
@@ -1543,8 +1582,10 @@ class LockPanel(QWidget):
         self.timed_btn.setToolTip(f"Turns the mouse off for {self.TIMED_SECONDS} seconds, then back on by itself.\n"
                                   f"{self.HOTKEY_TEXT} ends it early.")
         self.timed_btn.clicked.connect(lambda: self.lock_mouse(timed=True))
-        hint = QLabel(f"Unlock mouse: {self.HOTKEY_TEXT}")
-        hint.setObjectName("Status")
+        hint = QLabel(f"Wipe it down without unplugging anything. The keyboard turns white while locked "
+                      f"so the dirt shows.\n\nUnlock the mouse with {self.HOTKEY_TEXT}.")
+        hint.setObjectName("Hint")
+        hint.setWordWrap(True)
         for w in (self.kbd_btn, self.mouse_btn, self.timed_btn, hint):
             layout.addWidget(w)
         self.setLayout(layout)
@@ -1747,7 +1788,7 @@ class LockPanel(QWidget):
             (self.timed_btn, timed, f"Mouse LOCKED 0:{left:02d}", "Lock Mouse for 1 Minute"),
         )
         for btn, locked, locked_text, text in looks:
-            text, name = (locked_text, "LockOn") if locked else (text, "ZoneButton")
+            text, name = (locked_text, "LockOn") if locked else (text, "")
             if btn.text() != text:
                 btn.setText(text)
             if btn.objectName() != name:
@@ -1778,26 +1819,11 @@ class MainWindow(QMainWindow):
         # into another stale hardcoded number.
         self.adjustSize()
 
-        # Real bug found via live use: the sidebar/profiles panels'
-        # scroll areas each have a setMaximumHeight() cap so THEIR
-        # natural full-content size doesn't drag adjustSize() above --
-        # but that same cap also blocked them from ever growing again,
-        # even if the user manually dragged the window taller
-        # afterward. The cap only needs to apply for this one
-        # calculation above; relax it immediately after so the panels
-        # are free to actually use any extra space a manual resize
-        # provides, instead of leaving it as dead space below them.
-        for scroll_area in self.findChildren(QScrollArea):
-            scroll_area.setMaximumHeight(16777215)  # Qt's own QWIDGETSIZE_MAX
-
     def closeEvent(self, event):
-        # A running EffectThread would otherwise be destroyed while
-        # still alive when this window closes -- Qt warns loudly about
-        # that at best, and it's a real dangling-thread/background-
-        # subprocess risk at worst. Stop it cleanly first.
-        sidebar = self.findChildren(ColorModeSidebar)
-        if sidebar:
-            sidebar[0]._stop_effect()
+        # A running effect is the daemon's and carries on; only this
+        # window's preview of it ends.
+        for sidebar in self.findChildren(ColorModeSidebar):
+            sidebar.effect_timer.stop()
         for panel in self.findChildren(LockPanel):
             panel.unlock_all()  # never leave anything locked behind a closed window
         super().closeEvent(event)

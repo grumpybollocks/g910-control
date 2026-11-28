@@ -17,7 +17,7 @@ specific layout for those.
 import sys
 from dataclasses import dataclass
 from PyQt5.QtCore import Qt, QRectF, QPointF, pyqtSignal
-from PyQt5.QtGui import QPainter, QColor, QPainterPath, QFont, QPen
+from PyQt5.QtGui import QPainter, QColor, QPainterPath, QFont, QPen, QLinearGradient
 from PyQt5.QtWidgets import (
     QWidget, QApplication, QDialog, QVBoxLayout, QHBoxLayout, QGridLayout,
     QPushButton, QLineEdit, QLabel,
@@ -275,13 +275,13 @@ KEY_TO_ZONE = {
 }
 
 # Colors -- dark, clean, simple. No logos, no glossy 3D key art.
-BG_COLOR = QColor(0x17, 0x17, 0x1a)  # matches g910_app.py's sidebar background
-KEY_UNSET_COLOR = QColor(42, 42, 46)
-KEY_INERT_COLOR = QColor(30, 30, 33)
-KEY_BORDER_COLOR = QColor(10, 10, 12)
-SELECTION_BORDER_COLOR = QColor(70, 140, 230)
+BG_COLOR = QColor(0x16, 0x18, 0x1d)  # matches g910_app.py's sidebar background
+KEY_UNSET_COLOR = QColor(38, 41, 48)
+KEY_INERT_COLOR = QColor(27, 29, 35)
+KEY_BORDER_COLOR = QColor(9, 10, 13)
+SELECTION_BORDER_COLOR = QColor(255, 255, 255)
 LABEL_INERT_COLOR = QColor(90, 90, 95)
-ACTIVE_MKEY_COLOR = QColor(58, 108, 196)   # matches the accent blue used elsewhere
+ACTIVE_MKEY_COLOR = QColor(124, 92, 255)   # matches the accent blue used elsewhere
 MR_ACTIVE_COLOR = QColor(196, 70, 58)      # distinct warm color -- MR is a different kind of state (armed toggle), not a profile
 
 
@@ -412,11 +412,8 @@ class KeyboardCanvas(QWidget):
         mkey_font.setPointSize(MKEY_FONT_PT)
         painter.setFont(font)
 
+        lit = []
         for cell in ALL_CELLS:
-            rect = self._cell_rect(cell)
-            path = QPainterPath()
-            path.addRoundedRect(rect, 4, 4)
-
             is_mkey = cell.key_name in MKEY_NAMES
             if cell.key_name == f"_{self._active_mkey}":
                 fill = ACTIVE_MKEY_COLOR
@@ -426,12 +423,27 @@ class KeyboardCanvas(QWidget):
                 fill = KEY_INERT_COLOR
             else:
                 fill = self._colors.get(cell.key_name, KEY_UNSET_COLOR)
+            lit.append((cell, self._cell_rect(cell), fill, is_mkey))
 
-            painter.fillPath(path, fill)
-            border = SELECTION_BORDER_COLOR if cell.key_name in self._selection else KEY_BORDER_COLOR
-            pen_width = 2 if cell.key_name in self._selection else 1
-            painter.setPen(QPen(border, pen_width))
-            painter.drawPath(path)
+        # Light spilling out from under each lit key, like the real LEDs.
+        painter.setPen(Qt.NoPen)
+        for cell, rect, fill, is_mkey in lit:
+            if cell.block is None or fill.value() < 40:
+                continue
+            for grow, alpha in ((4.0, 26), (2.0, 44)):
+                glow = QColor(fill)
+                glow.setAlpha(alpha)
+                painter.setBrush(glow)
+                painter.drawRoundedRect(rect.adjusted(-grow, -grow, grow, grow), 7 + grow, 7 + grow)
+
+        for cell, rect, fill, is_mkey in lit:
+            shade = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+            shade.setColorAt(0.0, fill.lighter(118))
+            shade.setColorAt(1.0, fill.darker(125))
+            selected = cell.key_name in self._selection
+            painter.setPen(QPen(SELECTION_BORDER_COLOR if selected else KEY_BORDER_COLOR, 2 if selected else 1))
+            painter.setBrush(shade)
+            painter.drawRoundedRect(rect, 6, 6)
 
             label_fill = fill if (cell.block is not None or is_mkey) else None
             painter.setPen(self._label_color(label_fill))
