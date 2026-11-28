@@ -302,6 +302,14 @@ Effects verified on every zone: animate, no leakage, clean stop. Real
 build against the live `g910-v1.17` URL, `namcap` clean,
 extracted-package personal-data audit clean.
 
+**v1.18** (Lock for Cleaning): one button grabs both of the keyboard's
+input devices and makes the macro daemon ignore G/M/MR keys; click
+again, close the app or replug the keyboard to unlock. Verified on real
+hardware: both devices grabbed, daemon sees the lock, all released on
+unlock and on window close, and confirmed by the user typing on the
+locked keyboard. Real build against the live `g910-v1.18` URL, `namcap`
+unchanged, extracted-package personal-data audit clean.
+
 ## Before real AUR submission (not done yet, needs the user's go-ahead)
 
 - Generate `.SRCINFO` (`makepkg --printsrcinfo > .SRCINFO`).
