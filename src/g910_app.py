@@ -29,6 +29,7 @@ here (per the user's earlier explicit decision: it's a literal
 macro-record toggle, a separate feature for the future macro daemon,
 not a GUI profile selector).
 """
+import fcntl
 import os
 import sys
 import random
@@ -50,6 +51,7 @@ import g910_backlight as bl
 from g910_canvas import KeyboardCanvas, ZONE_KEYS, PRESET_COLORS, ALL_CELLS
 
 from g910_macro_daemon import MACROS_FILE, load_macros, save_macro, clear_macro, clean_sequence
+from g910_macro_daemon import cleaning_lock_path
 
 
 def _find_g910_event_device():
@@ -1309,6 +1311,10 @@ class ProfilesTab(QWidget):
         layout.addWidget(self.status_label)
 
         layout.addStretch()  # leftover space collects here, below everything, not inside the capped scroll box
+        layout.addWidget(_hseparator())
+        layout.addSpacing(6)
+        self.cleaning_btn = CleaningButton(self.status_label)
+        layout.addWidget(self.cleaning_btn)
         self.setLayout(layout)
 
         self.refresh_list()
@@ -1475,6 +1481,100 @@ class ProfilesTab(QWidget):
             self.status_label.setText(f"FAILED: {err}")
 
 
+class CleaningButton(QPushButton):
+    """One click locks the keyboard so it can be wiped without typing
+    anything; another click unlocks it. Locking grabs every input
+    device the G910 exposes (typing keys and media keys) so no key
+    press reaches the desktop, and holds an flock the macro daemon
+    checks so G1-G9/M1-M3/MR do nothing either. Both belong to this
+    process: closing or crashing the app always unlocks the keyboard."""
+    G910_USB_ID = (0x046D, 0xC335)
+    UNLOCKED_TEXT = "Lock for Cleaning"
+    LOCKED_TEXT = "LOCKED - Unlock"
+
+    def __init__(self, status_label):
+        super().__init__(self.UNLOCKED_TEXT)
+        self.status_label = status_label
+        self.devices = []
+        self.lock_file = None
+        self.setObjectName("ZoneButton")
+        self.setToolTip("Turns the keyboard's keys off so you can clean it without unplugging it.\n"
+                        "Click again with the mouse to turn them back on.")
+        self.clicked.connect(self.toggle)
+        # A replug or suspend gives the keyboard fresh input devices
+        # that nothing has grabbed: notice, and stop claiming "locked".
+        self.watch_timer = QTimer(self)
+        self.watch_timer.timeout.connect(self._check_still_locked)
+
+    def toggle(self):
+        if self.devices:
+            self.unlock()
+            self.status_label.setText("Keyboard unlocked.")
+        elif self.lock():
+            self.status_label.setText("Keyboard locked. Its keys do nothing until you click the button again.")
+        else:
+            self.status_label.setText("Could not lock the keyboard (not plugged in, or its input devices are not readable).")
+
+    def lock(self):
+        devices = []
+        try:
+            for path in evdev.list_devices():
+                try:
+                    dev = evdev.InputDevice(path)
+                except OSError:
+                    continue
+                if (dev.info.vendor, dev.info.product) != self.G910_USB_ID:
+                    dev.close()
+                    continue
+                devices.append(dev)
+                dev.grab()
+            if not devices:
+                return False
+            self.lock_file = open(cleaning_lock_path(), "w")
+            fcntl.flock(self.lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            # Half a lock would be a lie: all of it, or none.
+            self.devices = devices
+            self.unlock()
+            return False
+        self.devices = devices
+        self._show(locked=True)
+        self.watch_timer.start(1000)
+        return True
+
+    def unlock(self):
+        self.watch_timer.stop()
+        for dev in self.devices:
+            try:
+                dev.ungrab()
+            except OSError:
+                pass
+            try:
+                dev.close()
+            except OSError:
+                pass
+        self.devices = []
+        if self.lock_file is not None:
+            self.lock_file.close()  # drops the flock
+            self.lock_file = None
+        self._show(locked=False)
+
+    def _check_still_locked(self):
+        try:
+            for dev in self.devices:
+                while dev.read_one() is not None:
+                    pass  # throw away whatever was pressed while locked
+        except OSError:
+            self.unlock()
+            self.status_label.setText("Keyboard was reconnected, so it is unlocked again.")
+
+    def _show(self, locked):
+        self.setText(self.LOCKED_TEXT if locked else self.UNLOCKED_TEXT)
+        self.setObjectName("Danger" if locked else "ZoneButton")
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -1515,6 +1615,8 @@ class MainWindow(QMainWindow):
         sidebar = self.findChildren(ColorModeSidebar)
         if sidebar:
             sidebar[0]._stop_effect()
+        for btn in self.findChildren(CleaningButton):
+            btn.unlock()  # never leave the keyboard locked behind a closed window
         super().closeEvent(event)
 
 

@@ -170,6 +170,25 @@ def write_record_state(state):
         pass
 
 
+def cleaning_lock_path():
+    return Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "g910_cleaning.lock")
+
+
+def cleaning_active():
+    """True while the app holds the keyboard locked for cleaning. The
+    app keeps an flock on this file for as long as the lock is on; the
+    kernel drops it if the app exits or crashes, so a stale file can
+    never leave the G-keys dead."""
+    try:
+        with open(cleaning_lock_path()) as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def _edit_macros(change):
     # The app and this daemon both edit the file: lock around the whole
     # read-modify-write so two saves at once can't drop one of them.
@@ -403,6 +422,8 @@ class Daemon:
         if now - self.last_trigger.get(name, 0) < cooldown:
             return
         self.last_trigger[name] = now
+        if cleaning_active():
+            return  # keyboard locked for cleaning: G/M/MR keys do nothing
 
         if kind == "mrkey":
             self.on_mr()
