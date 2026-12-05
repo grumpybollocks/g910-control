@@ -14,6 +14,7 @@ for p in (os.path.join(here, "..", "src"), "/usr/lib/g910-control"):
         break
 import g910_backlight as bl  # noqa: E402
 import g910_canvas as c  # noqa: E402
+import g910_effects as fx  # noqa: E402
 
 PRESETS = {
     "Midnight Blue": {"Main Board": "0000ff", "F1-F12": "0000c0", "Numpad": "0000ff",
@@ -40,12 +41,14 @@ def paint(colours):
             sys.exit(f"FAILED: {err}")
 
 
+if fx.load_config():
+    sys.exit("An effect is running and would repaint the keys while they are saved. Stop it in the app first.")
 before = bl.get_all_live_colors()
 if not before:
     sys.exit("No G910 found.")
 for name, zones in PRESETS.items():
     paint({k: h for z, h in zones.items() for k in c.ZONE_KEYS[z]})
-    bl.save_profile(name)
-    print("saved", name)
+    ok, err = bl.save_profile(name)
+    print("saved" if ok else f"NOT saved ({err}):", name)
 paint(before)
 print("your colours are back; load a preset from the app's Profiles list")

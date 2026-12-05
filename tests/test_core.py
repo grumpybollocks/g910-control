@@ -118,6 +118,20 @@ class Window(unittest.TestCase):
         win = self.open()
         self.assertIsNone(win.findChild(self.g910_app.ColorModeSidebar).effect_cfg)
 
+    def test_a_refused_key_colour_is_shown(self):
+        from PyQt5.QtCore import QEvent, QPointF, Qt
+        from PyQt5.QtGui import QColor, QMouseEvent
+        import g910_canvas
+        picker = g910_canvas.PresetHexDialog.get_color
+        g910_canvas.PresetHexDialog.get_color = staticmethod(lambda parent=None: QColor("#ff0000"))
+        self.addCleanup(setattr, g910_canvas.PresetHexDialog, "get_color", picker)
+        win = self.open()
+        canvas = win.findChild(g910_canvas.KeyboardCanvas)
+        canvas._selection, canvas._press_pos = {"A"}, QPointF(5, 5)
+        canvas.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, QPointF(5, 5), Qt.LeftButton,
+                                             Qt.NoButton, Qt.NoModifier))
+        self.assertTrue(win.centralWidget().status_label.text().startswith("FAILED: No G910"))
+
 
 if __name__ == "__main__":
     unittest.main()

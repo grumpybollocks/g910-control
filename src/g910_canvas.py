@@ -282,7 +282,6 @@ KEY_BORDER_COLOR = QColor(9, 10, 13)
 SELECTION_BORDER_COLOR = QColor(255, 255, 255)
 LABEL_INERT_COLOR = QColor(90, 90, 95)
 ACTIVE_MKEY_COLOR = QColor(124, 92, 255)   # matches the accent blue used elsewhere
-MR_ACTIVE_COLOR = QColor(196, 70, 58)      # distinct warm color -- MR is a different kind of state (armed toggle), not a profile
 
 
 class KeyboardCanvas(QWidget):
@@ -290,6 +289,7 @@ class KeyboardCanvas(QWidget):
     key_fix_requested = pyqtSignal(str, str)  # right-click: (key_name, label) -> colour-fix dialog
     about_to_apply = pyqtSignal()  # emitted just before a per-key colour is sent
     mkey_clicked = pyqtSignal(str)  # emitted with "M1"/"M2"/"M3"/"MR" when one of those cells is clicked
+    apply_failed = pyqtSignal(str)  # the keyboard refused a per-key colour: the reason, for the status line
     color_applied = pyqtSignal()   # emitted after a successful direct drag-select-and-pick apply -- lets the sidebar stop a running effect that would otherwise silently overwrite this on its next tick
 
     def __init__(self):
@@ -302,17 +302,12 @@ class KeyboardCanvas(QWidget):
         self._ctrl_down = False
         self._previous_selection = set()
         self._active_mkey = "M1"  # matches GKeysTab's own default -- kept in sync via set_active_mkey()
-        self._mr_active = False
         self.setMouseTracking(True)
         self._compute_size()
         self.sync_from_device()
 
     def set_active_mkey(self, name):
         self._active_mkey = name
-        self.update()
-
-    def set_mr_active(self, on):
-        self._mr_active = on
         self.update()
 
     def sync_from_device(self):
@@ -377,19 +372,6 @@ class KeyboardCanvas(QWidget):
         h = cell.height * CELL_PX + max(0.0, cell.height - 1.0) * GUTTER_PX
         return QRectF(x, y, w, h)
 
-    def main_board_pixel_span(self):
-        """(left_x, right_x) in this widget's own pixel coordinates of
-        the 'keyboard proper' -- M-keys/Logo/G-keys/main board -- NOT
-        the whole canvas. The canvas is wider than that because Nav
-        Cluster + Numpad extend further right with a visual gap; a
-        strip centered under the FULL canvas would look off-center
-        under the actual keyboard block. Used by g910_app.py to center
-        the G-Keys macro strip under the keyboard, not the numpad."""
-        cells = MKEY_CELLS + LOGO_CELLS + GKEY_LEFT_CELLS + GKEY_TOP_CELLS + MAIN_CELLS
-        lefts = [self._cell_rect(c).left() for c in cells]
-        rights = [self._cell_rect(c).right() for c in cells]
-        return min(lefts), max(rights)
-
     def _cell_at(self, point):
         for cell in ALL_CELLS:
             if self._cell_rect(cell).contains(point):
@@ -417,8 +399,6 @@ class KeyboardCanvas(QWidget):
             is_mkey = cell.key_name in MKEY_NAMES
             if cell.key_name == f"_{self._active_mkey}":
                 fill = ACTIVE_MKEY_COLOR
-            elif cell.key_name == "_MR" and self._mr_active:
-                fill = MR_ACTIVE_COLOR
             elif cell.block is None:
                 fill = KEY_INERT_COLOR
             else:
@@ -545,7 +525,7 @@ class KeyboardCanvas(QWidget):
                     self._colors[k] = color
                 applied_any = True
             else:
-                print(f"FAILED to set {keys} on block {block}: {err}")
+                self.apply_failed.emit(err)
 
         if applied_any:
             # A running effect would otherwise overwrite this on its

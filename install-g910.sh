@@ -121,7 +121,8 @@ mkdir -p ~/.config/systemd/user
 # command -- fixed so there's only ever one name to know.
 sed "s|__PROJECT_DIR__|$DIR|g" services/g910-macro-daemon.service > ~/.config/systemd/user/g910-control.service
 systemctl --user daemon-reload
-systemctl --user enable --now g910-control.service
+systemctl --user enable g910-control.service
+systemctl --user restart g910-control.service  # restart, not just start: a re-run after an update must load the new code
 
 echo
 echo "=== Desktop launcher ==="

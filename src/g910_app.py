@@ -906,13 +906,13 @@ class MainView(QWidget):
         outer.addLayout(cards)
         outer.addWidget(self.status_label)
 
-        self._mr_active = False
         sidebar = self.sidebar
         self.canvas.zone_clicked.connect(sidebar.sync_target)
         self.canvas.mkey_clicked.connect(self.on_mkey_clicked)
         self.canvas.color_applied.connect(sidebar._stop_effect)
         self.canvas.about_to_apply.connect(sidebar._stop_effect)
         self.canvas.key_fix_requested.connect(self.on_key_fix)
+        self.canvas.apply_failed.connect(lambda err: self.status_label.setText(f"FAILED: {err}"))
         self.canvas.brightness_pct = sidebar.brightness_pct
 
         self._service_ok = None
