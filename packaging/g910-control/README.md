@@ -328,6 +328,16 @@ profile save, load and delete with an effect; daemon about 2% of one
 core while an effect plays, 0% idle. Real build against the live
 `g910-v1.20` URL, extracted-package personal-data audit clean.
 
+**v1.21** (fixes after an audit): the service now restarts after any
+stop signal (a plain `kill` had left the G/M/MR keys dead for two days,
+`Restart=on-failure` does not cover a clean exit); pop-up windows are
+solid; the app opens on the keyboard's current profile; profile and
+macro files are written atomically and an unreadable one is kept as
+`.bad`. First automated tests (`python3 -m unittest discover -s tests`,
+10 tests, no hardware touched); the tests for the pop-up, the profile
+and the broken effect file fail on v1.20 and pass here. Not tested:
+unplugging the keyboard mid-recording.
+
 ## Before real AUR submission (not done yet, needs the user's go-ahead)
 
 - Generate `.SRCINFO` (`makepkg --printsrcinfo > .SRCINFO`).
