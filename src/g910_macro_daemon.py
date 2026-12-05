@@ -196,9 +196,10 @@ def _edit_macros(change):
     MACROS_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(MACROS_FILE.with_suffix(".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        bl.set_aside_if_unreadable(MACROS_FILE)
         macros = load_macros()
         change(macros)
-        _write_macros(macros)
+        bl.write_json(MACROS_FILE, macros)
 
 
 def save_macro(profile, gkey, value, kind="keys"):
@@ -207,15 +208,6 @@ def save_macro(profile, gkey, value, kind="keys"):
 
 def clear_macro(profile, gkey):
     _edit_macros(lambda m: m.setdefault(profile, {}).pop(gkey, None))
-
-
-def _write_macros(macros):
-    # Atomic: the app and this daemon both write this file, and the
-    # daemon re-reads it on every G-key press.
-    MACROS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = MACROS_FILE.with_suffix(f".json.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(macros, indent=2))
-    os.replace(tmp, MACROS_FILE)
 
 
 def clean_sequence(events):

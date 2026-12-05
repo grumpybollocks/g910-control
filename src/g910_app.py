@@ -40,7 +40,7 @@ from pathlib import Path
 
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QGridLayout, QPushButton, QLabel, QSlider, QTabWidget,
+    QGridLayout, QPushButton, QLabel, QSlider,
     QDialog, QLineEdit, QMessageBox, QInputDialog, QFrame, QScrollArea,
     QColorDialog, QSizePolicy, QCheckBox,
 )
@@ -112,6 +112,9 @@ QWidget#Card, QWidget#Hero {
 }
 QWidget#Card QWidget, QWidget#Hero QWidget {
     background-color: transparent;
+}
+QWidget#Card QDialog, QWidget#Hero QDialog, QDialog {
+    background-color: #0e0f13;
 }
 QLabel { background-color: transparent; }
 QLabel#AppTitle {
@@ -781,6 +784,10 @@ class ColorModeSidebar(QWidget):
         cfg = fx.load_config()
         if not cfg:
             return
+        try:
+            fx.Engine(cfg)
+        except (KeyError, ValueError, TypeError, IndexError):
+            return  # unusable file: the daemon treats it as "no effect" too
         self.effect_cfg = cfg
         self.effect_speed_pct = cfg.get("speed_pct", 100)
         self.speed_slider.blockSignals(True)
@@ -834,13 +841,6 @@ def _vseparator():
     line = QFrame()
     line.setObjectName("Separator")
     line.setFrameShape(QFrame.VLine)
-    return line
-
-
-def _hseparator():
-    line = QFrame()
-    line.setObjectName("HSeparator")
-    line.setFrameShape(QFrame.HLine)
     return line
 
 
@@ -942,7 +942,7 @@ class MainView(QWidget):
         if now - self._service_checked > 5.0:
             self._service_checked = now
             try:
-                self._service_ok = subprocess.run(["pgrep", "-f", "g910_macro_daemon.py"],
+                self._service_ok = subprocess.run(["pgrep", "-f", r"python[0-9.]* \S*g910_macro_daemon\.py"],
                                                   capture_output=True, timeout=2).returncode == 0
             except (OSError, subprocess.SubprocessError):
                 self._service_ok = None
@@ -1012,9 +1012,14 @@ class RecorderThread(QThread):
                 for event in dev.read():
                     if event.type == ecodes.EV_KEY:
                         self._events.append((event.code, event.value))
+        except OSError:
+            pass  # keyboard unplugged mid-recording: report what was caught so far
         finally:
-            dev.ungrab()
-            dev.close()
+            for release in (dev.ungrab, dev.close):
+                try:
+                    release()
+                except OSError:
+                    pass
         self.finished_recording.emit(clean_sequence(self._events))
 
 
@@ -1283,7 +1288,14 @@ class GKeysTab(QWidget):
 
         outer.addLayout(layout)
         self.setLayout(outer)
-        self.select_profile("M1")  # also lights the LED + syncs the canvas highlight
+        # Start on the profile the keyboard is already on (the daemon
+        # writes it down), not always M1: opening the app used to switch
+        # the G-keys back to the M1 macros.
+        try:
+            live = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "g910_macro_profile").read_text().strip()
+        except OSError:
+            live = ""
+        self.select_profile(live if live in ("M1", "M2", "M3") else "M1")  # also lights the LED + syncs the canvas
 
         # Physical M1/M2/M3 presses go through g910_macro_daemon.py
         # (not this app -- confirmed there's no listener here at all,

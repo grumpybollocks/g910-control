@@ -40,7 +40,6 @@ EFFECTS = {
     "ripple": ("Ripple", "Every key you press sends out a ring of colour", True, False, 25),
     "heat": ("Typing Heat", "Keys you type on glow in your chosen colour and cool down", True, True, 20),
 }
-LEGACY_NAMES = {k: v[0] for k, v in EFFECTS.items()}
 
 # --- hardware addressing ------------------------------------------------
 

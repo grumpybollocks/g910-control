@@ -13,13 +13,11 @@ Solaar-derived layout geometry from planning) -- just enough to prove
 "set a named group of keys at once" works before investing in the real
 layout data.
 """
-import colorsys
 import ctypes
 import fcntl
 import functools
 import threading
 import json
-import math
 import os
 import subprocess
 import sys
@@ -159,6 +157,30 @@ def _open_keyleds(lib):
 
 
 PROFILES_FILE = DATA_DIR / "g910_profiles.json"
+
+
+def write_json(path, data):
+    """Atomic: a freeze or power cut mid-save leaves the old file whole,
+    never a half-written one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".json.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, indent=2))
+    os.replace(tmp, path)
+
+
+def set_aside_if_unreadable(path):
+    """Before a file is rewritten from what was read: if it is there but
+    cannot be read as JSON (a hand edit gone wrong), keep it as
+    <name>.bad instead of saving over it."""
+    try:
+        json.loads(path.read_text())
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        try:
+            os.replace(path, path.with_suffix(".json.bad"))
+        except OSError:
+            pass
 # Blocks a full lighting snapshot covers. "media" deliberately excluded
 # -- paused per the user's explicit instruction not to touch it, see
 # G910_SKELETON.md.
@@ -333,77 +355,6 @@ def _run_set_leds(block, directives, raw=False):
     if result.returncode != 0:
         return False, result.stderr.strip() or f"exit code {result.returncode}"
     return True, None
-
-
-def rainbow_hexes(n, brightness_pct=100, phase=0.0):
-    """n evenly-spaced hues around the colour wheel (full saturation,
-    value scaled by brightness_pct), in order -- one entry per key in
-    a gradient. The order here is just "hue phase, phase+1/n, ..." --
-    it's on the caller to supply key names in whatever order the
-    gradient should sweep across the keyboard (left-to-right/top-to-
-    bottom), since that ordering lives in the canvas's own cell
-    geometry, not in this module. brightness_pct is applied here (not
-    left to the caller to redo in QColor) so the hardware and any
-    preview built from calling this again with the same arguments can
-    never drift out of sync with each other. phase (any float, wraps
-    via %1.0) rotates where hue 0 starts -- a one-shot call with
-    phase=0 is exactly the static Rainbow preset; calling this again
-    each animation tick with a slowly incrementing phase is what the
-    Rainbow Wave effect actually is -- same function, not a separate
-    implementation that could drift from the static version."""
-    if n <= 0:
-        return []
-    factor = brightness_pct / 100.0
-    hexes = []
-    for i in range(n):
-        h = (i / n + phase) % 1.0
-        r, g, b = colorsys.hsv_to_rgb(h, 1.0, 1.0)
-        r = max(0, min(255, round(r * 255 * factor)))
-        g = max(0, min(255, round(g * 255 * factor)))
-        b = max(0, min(255, round(b * 255 * factor)))
-        hexes.append("%02x%02x%02x" % (r, g, b))
-    return hexes
-
-
-def breathing_hex(base_rgb, phase, brightness_pct=100):
-    """base_rgb breathing in and out -- phase 0..1 is one full cycle.
-    A sine-based curve (not a linear ramp) so the turnaround at each
-    end reads as a smooth breath rather than an abrupt reverse; never
-    fully off (floors at 10% of brightness_pct) since a fully black
-    keyboard mid-breath looks like the effect died, not like it's
-    breathing."""
-    factor = (brightness_pct / 100.0) * (0.1 + 0.9 * (0.5 - 0.5 * math.cos(phase * 2 * math.pi)))
-    r, g, b = base_rgb
-    r = max(0, min(255, round(r * factor)))
-    g = max(0, min(255, round(g * factor)))
-    b = max(0, min(255, round(b * factor)))
-    return "%02x%02x%02x" % (r, g, b)
-
-
-def cycle_hex(phase, brightness_pct=100):
-    """One hue for the WHOLE zone at once, rotating over time -- phase
-    0..1 is one full trip around the colour wheel. Same
-    hsv_to_rgb/brightness math as rainbow_hexes, just n=1 conceptually
-    (a single evolving colour, not a per-key gradient)."""
-    factor = brightness_pct / 100.0
-    r, g, b = colorsys.hsv_to_rgb(phase % 1.0, 1.0, 1.0)
-    r = max(0, min(255, round(r * 255 * factor)))
-    g = max(0, min(255, round(g * 255 * factor)))
-    b = max(0, min(255, round(b * 255 * factor)))
-    return "%02x%02x%02x" % (r, g, b)
-
-
-def set_keys_rainbow(block, real_key_names, brightness_pct=100, phase=0.0):
-    """Applies a rainbow gradient across real_key_names (already real
-    keyledsctl names, already in the caller's intended visual order)
-    in one block, one keyledsctl call. Generic building block reused
-    for both the fixed GROUPS zones and Main Board. phase forwards
-    straight to rainbow_hexes() -- see there for what it does."""
-    if not real_key_names:
-        return False, "No keys to colour."
-    hexes = rainbow_hexes(len(real_key_names), brightness_pct, phase)
-    directives = [f"{k}={h}" for k, h in zip(real_key_names, hexes)]
-    return _run_set_leds(block, directives)
 
 
 def _real_key_name(block, key_name):
@@ -631,9 +582,10 @@ def save_profile(name, effect=None):
     snapshot = {block: _get_block_colors(block) for block in PROFILE_BLOCKS}
     if not any(snapshot.values()):
         return False, "Couldn't read any key colors from the device."
+    set_aside_if_unreadable(PROFILES_FILE)
     profiles = load_profiles()
     profiles[name] = {"snapshot": snapshot, "effect": effect}
-    PROFILES_FILE.write_text(json.dumps(profiles, indent=2))
+    write_json(PROFILES_FILE, profiles)
     return True, None
 
 
@@ -682,7 +634,7 @@ def delete_profile(name):
     if name not in profiles:
         return False, f"No such profile: {name}"
     del profiles[name]
-    PROFILES_FILE.write_text(json.dumps(profiles, indent=2))
+    write_json(PROFILES_FILE, profiles)
     return True, None
 
 
