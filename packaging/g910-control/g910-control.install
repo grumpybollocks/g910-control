@@ -18,6 +18,11 @@ post_install() {
 
        sudo udevadm control --reload && sudo udevadm trigger
 
+  3. If macros do not type, or Lock Mouse finds no mouse, add yourself
+     to the 'input' group, then log out and back in:
+
+       sudo usermod -aG input "\$USER"
+
   Verify with:
     keyledsctl list                              (should show the G910)
     ydotool key 28:1 28:0                         (sends an Enter keypress)

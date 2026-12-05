@@ -173,3 +173,10 @@ echo "Verify ydotool with: ydotool key 28:1 28:0   (should send an Enter"
 echo "keypress wherever your cursor currently has focus)"
 echo
 echo "Verify the macro daemon with: systemctl --user status g910-control.service"
+if ! id -nG | grep -qw input; then
+    echo
+    echo "NOTE: you are not in the 'input' group. If macros do not type, or"
+    echo "Lock Mouse finds no mouse, add yourself and log out and back in:"
+    echo "  sudo usermod -aG input \"\$USER\""
+    echo "(see INSTALL.md, 'The input group', for what that allows)"
+fi

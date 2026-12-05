@@ -1706,7 +1706,8 @@ class LockPanel(QWidget):
         real_keyboards = [d for d in listen + self.kbd_devs if self._is_real(d) and self._is_keyboard(d)]
         if not mice or (not timed and not real_keyboards):
             self._close(mice + listen)
-            self.status_label.setText("No mouse found to lock." if not mice else
+            self.status_label.setText("No mouse found to lock. If one is plugged in, your user needs the 'input' group (see INSTALL.md)."
+                                      if not mice else
                                       f"No keyboard found for {self.HOTKEY_TEXT}. Use the 1 minute lock instead.")
             return
         try:

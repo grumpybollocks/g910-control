@@ -6,6 +6,11 @@ saved Profiles and macros always live under
 
 ## Before you start
 
+You need an Arch-based Linux (Arch, Manjaro, EndeavourOS, CachyOS) and
+a Logitech G910 Orion Spectrum (USB ID `046d:c335`; check with
+`lsusb`). Other distributions are not covered here: `keyleds`, which
+talks to the keyboard, would have to be built by hand.
+
 Both options below assume `git` and a working `sudo` are already on
 your system. If you installed Arch the normal way (`archinstall`),
 you already have both. If you did a from-scratch manual install and
@@ -94,6 +99,57 @@ keyledsctl list                              # should show the G910 (046d:c335)
 ydotool key 28:1 28:0                        # sends an Enter keypress wherever focus is
 systemctl --user status g910-control.service # should say "active"
 ```
+
+## The `input` group
+
+The keyboard itself needs no special rights: `keyleds` ships a udev
+rule that gives the logged-in user access to it. Two features reach
+further and may need your user in the `input` group:
+
+- **Macro playback.** `ydotool` types through `/dev/uinput`, which its
+  own rule opens to the `input` group only. (Steam, Solaar and KDE
+  Connect each open it to the logged-in user, so with one of those
+  installed it already works.)
+- **Lock Mouse.** It has to read your mouse, and any other keyboard
+  for the unlock hotkey.
+
+```
+sudo usermod -aG input "$USER"
+```
+
+Then log out and back in. Know what it means: programs you run can
+then read every keyboard and mouse on the machine.
+
+## Updating
+
+- Script install: `git pull`, then `./install-g910.sh` again. It
+  restarts the background service so the new code is in use.
+- Package install: `git pull`, `makepkg -si` again, then
+  `systemctl --user daemon-reload` and
+  `systemctl --user restart g910-control.service`.
+
+## Removing it
+
+Script install:
+
+```
+systemctl --user disable --now g910-control.service
+rm ~/.config/systemd/user/g910-control.service
+rm ~/.local/share/applications/g910-control.desktop
+rm ~/"Desktop/G910 Control.desktop"
+rm ~/.local/share/icons/hicolor/scalable/apps/g910-control.svg
+```
+
+Package install:
+
+```
+systemctl --user disable --now g910-control.service
+sudo pacman -R g910-control
+```
+
+Your colours, profiles and macros stay in
+`~/.local/share/g910-control/`; delete that folder too if you want
+nothing left.
 
 ## About the AUR
 

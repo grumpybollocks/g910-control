@@ -15,6 +15,48 @@ Logitech never shipped Linux support for this keyboard. G HUB is Windows-only, a
 | --- | --- | --- |
 | ![Static colours](docs/screenshots/g910-control-colours.png) | ![Fire effect](docs/screenshots/g910-control-fire.png) | ![Ripple effect](docs/screenshots/g910-control-ripple.png) |
 
+## Install
+
+**You need:**
+
+- An Arch-based Linux: Arch, Manjaro, EndeavourOS or CachyOS.
+- A Logitech G910 Orion Spectrum (USB ID `046d:c335`; check with `lsusb`).
+- `sudo`, and an AUR helper (`yay` or `paru`) for one dependency, `keyleds`.
+
+**Three commands:**
+
+```
+git clone https://github.com/grumpybollocks/g910-control.git
+cd g910-control
+./install-g910.sh
+```
+
+The script shows what is already on your system, installs only what is
+missing, starts the background service and adds **G910 Control** to
+your app menu and desktop. Open it from there.
+
+**Check it worked:**
+
+```
+keyledsctl list                              # shows the G910 (046d:c335)
+systemctl --user status g910-control.service # says "active"
+```
+
+**If macros do not type, or Lock Mouse finds no mouse:** add yourself
+to the `input` group, then log out and back in:
+
+```
+sudo usermod -aG input "$USER"
+```
+
+**Update:** `git pull`, then run `./install-g910.sh` again.
+
+**Remove:** see [`INSTALL.md`](INSTALL.md#removing-it). Your colours,
+profiles and macros live in `~/.local/share/g910-control/`.
+
+No `git`, or prefer a real Arch package (`makepkg -si`)? Both are in
+**[`INSTALL.md`](INSTALL.md)**.
+
 ## Why you'd want this
 
 - **Every key, any colour.** Click a key on the on-screen keyboard to colour it directly, drag-select a whole area at once, or bulk-colour a named zone (Logo, G-Keys, F-row, Numpad, Nav Cluster, Main Board) from the sidebar in one click.
@@ -46,25 +88,6 @@ Logitech never shipped Linux support for this keyboard. G HUB is Windows-only, a
   different keyboard, different codebase, developed and released
   separately.
 
-## Installing
-
-```
-git clone https://github.com/grumpybollocks/g910-control.git
-cd g910-control
-./install-g910.sh
-```
-
-That's it — the script checks what's already on your system, installs
-only what's missing (including `keyleds`, the one AUR dependency, via
-`yay`/`paru` if you have either), sets up the background service, and
-adds a desktop launcher.
-
-Prefer a real Arch package instead (`makepkg -si`), or don't have
-`git`? Both covered, step by step, in **[`INSTALL.md`](INSTALL.md)** —
-along with the two things to run manually after a *package* install
-specifically (pacman doesn't start services or replug hardware for
-you), and how to verify it all actually worked.
-
 ## How it talks to the keyboard
 
 Via `keyledsctl`/`libkeyleds.so` over the G910's real HID++ 2.0
@@ -79,11 +102,11 @@ A few things that turned up along the way, because real hardware is
 always quirkier than the docs — when there are any docs at all:
 
 - Six keys on this keyboard (Win, Alt, AltGr, Menu, right-Ctrl,
-  right-Shift) have **no individual LED at all** — not a driver
-  limitation, a real hardware fact, found the only way it could be:
-  by asking the device directly and it simply not answering for
-  those six. They only ever get coloured as a side effect of a
-  whole-board fill, never individually.
+  right-Shift) never show up when you ask the keyboard for its key
+  list, and were long believed to have no LED of their own. They do:
+  the list is simply cut off six entries short. Each one was written
+  a different colour and read back correctly, so they are now
+  coloured one by one like every other key.
 - There is no official documentation for this keyboard's lighting
   protocol. None. Every "how does this actually work" answer in this
   project came from watching real HID++ 2.0 traffic, not a spec sheet.
