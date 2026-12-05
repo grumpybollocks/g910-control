@@ -345,6 +345,14 @@ path is quoted (a test unit started from a folder with a space); the
 mask-presets tool refuses to run while an effect plays (run and seen
 refusing). 11 tests pass. Not run: the installer itself.
 
+**v1.23** (installable by a stranger): install steps moved to the top
+of the landing page; the `input` group is explained and hinted at by
+the installer, the package message and Lock Mouse. Checked: the AUR
+`keyleds` 1.2.0 udev rule gives the logged-in user the keyboard's
+hidraw and event nodes, so the keyboard needs no group; `/dev/uinput`
+(macro playback) is group `input` unless another package opens it.
+Not done: an install on a clean machine.
+
 ## Before real AUR submission (not done yet, needs the user's go-ahead)
 
 - Generate `.SRCINFO` (`makepkg --printsrcinfo > .SRCINFO`).
