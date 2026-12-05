@@ -338,6 +338,13 @@ macro files are written atomically and an unreadable one is kept as
 and the broken effect file fail on v1.20 and pass here. Not tested:
 unplugging the keyboard mid-recording.
 
+**v1.22** (second audit pass: canvas, installer, tools): a refused
+per-key colour now shows in the status line (test added, fails on
+v1.21); the installer restarts the service on a re-run; the service
+path is quoted (a test unit started from a folder with a space); the
+mask-presets tool refuses to run while an effect plays (run and seen
+refusing). 11 tests pass. Not run: the installer itself.
+
 ## Before real AUR submission (not done yet, needs the user's go-ahead)
 
 - Generate `.SRCINFO` (`makepkg --printsrcinfo > .SRCINFO`).
