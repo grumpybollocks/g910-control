@@ -118,6 +118,17 @@ class Window(unittest.TestCase):
         win = self.open()
         self.assertIsNone(win.findChild(self.g910_app.ColorModeSidebar).effect_cfg)
 
+    def test_info_button_tells_the_version_the_package_has(self):
+        from PyQt5.QtWidgets import QMessageBox
+        shown, real = [], QMessageBox.about
+        QMessageBox.about = staticmethod(lambda parent, title, text: shown.append((title, text)))
+        self.addCleanup(setattr, QMessageBox, "about", real)
+        self.open().centralWidget().info_button.click()
+        self.assertEqual(shown[0][0], "About G910 Control")
+        self.assertIn("G910 Control " + self.g910_app.VERSION, shown[0][1])
+        recipe = (Path(__file__).resolve().parent.parent / "packaging" / "g910-control" / "PKGBUILD").read_text()
+        self.assertIn(f"pkgver={self.g910_app.VERSION}\n", recipe)
+
     def test_a_refused_key_colour_is_shown(self):
         from PyQt5.QtCore import QEvent, QPointF, Qt
         from PyQt5.QtGui import QColor, QMouseEvent

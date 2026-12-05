@@ -1,6 +1,6 @@
 # Maintainer: grumpybollocks
 pkgname=g910-control
-pkgver=1.23
+pkgver=1.24
 pkgrel=1
 pkgdesc="Per-key RGB backlight + G-key macro control for the Logitech G910 Orion Spectrum"
 arch=('any')

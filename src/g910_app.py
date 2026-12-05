@@ -57,6 +57,7 @@ from g910_macro_daemon import MACROS_FILE, load_macros, save_macro, clear_macro,
 from g910_macro_daemon import cleaning_lock_path
 import g910_effects as fx
 
+VERSION = "1.24"   # shown by the info button; bump with pkgver in the PKGBUILD
 WHOLE_KEYBOARD = "Whole Keyboard"
 
 
@@ -874,6 +875,11 @@ class MainView(QWidget):
         self.chip_lock = QLabel()
         for chip in (self.chip_keyboard, self.chip_service, self.chip_effect, self.chip_lock):
             header.addWidget(chip)
+        self.info_button = QPushButton("i")
+        self.info_button.setFixedWidth(26)
+        self.info_button.setToolTip("About G910 Control")
+        self.info_button.clicked.connect(self.show_about)
+        header.addWidget(self.info_button)
         outer.addLayout(header)
 
         # ---- keyboard + macros --------------------------------------
@@ -959,6 +965,14 @@ class MainView(QWidget):
         locks = [n for n, held in (("Keyboard", self.lock_panel.kbd_devs), ("Mouse", self.lock_panel.mouse_devs)) if held]
         self._set_chip(self.chip_lock, " + ".join(locks) + " locked" if locks else "", "bad")
         self.chip_lock.setVisible(bool(locks))
+
+    def show_about(self):
+        QMessageBox.about(self, "About G910 Control",
+                          f"<b>G910 Control {VERSION}</b><br>"
+                          "Lighting, macros and cleaning locks for the Logitech G910 Orion Spectrum.<br><br>"
+                          "Free software, MIT licence.<br>"
+                          '<a style="color:#9d85ff" href="https://github.com/grumpybollocks/g910-control">'
+                          "github.com/grumpybollocks/g910-control</a>")
 
     def on_key_fix(self, key_name, label):
         self.sidebar._stop_effect()
