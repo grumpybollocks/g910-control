@@ -353,6 +353,11 @@ hidraw and event nodes, so the keyboard needs no group; `/dev/uinput`
 (macro playback) is group `input` unless another package opens it.
 Not done: an install on a clean machine.
 
+**v1.24** (info button): a small **i** in the header opens an About
+box with the version. The version is `VERSION` in `g910_app.py`; a
+test fails if it differs from `pkgver`. 12 tests pass; About box seen
+in an off-screen grab (solid background, readable link).
+
 ## Before real AUR submission (not done yet, needs the user's go-ahead)
 
 - Generate `.SRCINFO` (`makepkg --printsrcinfo > .SRCINFO`).
