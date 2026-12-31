@@ -71,3 +71,50 @@ Wet switches can register as pressed. `tools/g910-block-numpad.py`
 blocks the numpad only, so the rest of the keyboard stays usable while
 it dries. It is a stopgap: an unplugged keyboard dries safely, a
 powered wet one does not.
+
+## If you open the keyboard
+
+Only worth doing if the masking presets are not enough. Unplug it first.
+
+### What the light tests already tell you
+
+Light only the bad keys green, with every other key off:
+
+- Still orange: each key's own green signal is reaching its red LED. Other
+  keys are not the cause.
+- Light one bad key alone. If the other bad keys stay dark, they do not feed
+  each other either.
+
+A red LED needs less voltage than a green one, so when the two share a feed
+the red takes most of the current. Mostly red with a faint green, while pure
+red and pure blue look normal, fits a red line and a green line joined
+together. That is a reading of the symptoms, not a measurement.
+
+When several keys show the identical fault, look for one joint on a line they
+share, or at the LED driver chip, before suspecting each LED.
+
+### Getting in
+
+iFixit's "Logitech G910 Lights Replacement" guide is the only published
+walk-through found. In short: remove the palm rest, take out the screws on
+the back (some sit under the non-slip pads), then pry the front free with a
+plastic tool. The switches are soldered, so the plate and board stay together.
+
+### What to look for
+
+- Green, white or dull grey crust on solder joints and between chip pins.
+- A dried tide mark where liquid pooled, often along the lowest edge.
+- The LED driver chips and the small resistors beside them, near the bad keys
+  first.
+- For a key with dead colours (not wrong colours): a cracked joint or a
+  broken track at that key's LED.
+
+### Cleaning
+
+- Isopropyl alcohol, 99 % if possible, and a soft toothbrush. Scrub the crust
+  away, rinse with more alcohol, and let it dry fully before plugging in.
+- With a multimeter on continuity, a beep between a bad key's red and green
+  LED pads confirms the joint. Follow the tracks until the beep stops.
+
+No part number or replacement procedure for the G910's LED driver was found
+published, so a failed chip is a job for a board-level repair shop.
